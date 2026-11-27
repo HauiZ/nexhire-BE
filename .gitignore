@@ -44,7 +44,8 @@ coverage/
 .vscode/
 *.swp
 
-# local Claude Code files
+# local AI agent files
+.agent/
 .claude/
 CLAUDE.md
 CLAUDE.local.md
