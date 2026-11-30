@@ -8,6 +8,22 @@ export interface QueueAlertTemplateQueue {
 
 export type QueueAlertState = 'backlog' | 'recovered';
 
+export type QueueAlertKindLabel = 'backlog' | 'dlq' | 'no-consumer';
+
+export interface QueueDigestItem {
+  queue: QueueAlertTemplateQueue;
+  alertKind: QueueAlertKindLabel;
+  threshold: number;
+}
+
+export interface QueueDigestOptions {
+  items: QueueDigestItem[];
+  state: QueueAlertState;
+  vhost: string;
+  managementUrl: string;
+  checkedAt?: Date;
+}
+
 export interface QueueAlertTemplateOptions {
   queue: QueueAlertTemplateQueue;
   state: QueueAlertState;
@@ -107,3 +123,43 @@ const severityIcon = (messages: number, threshold: number): string => {
 
 const rabbitQueueUrl = (managementUrl: string, vhost: string, queueName: string): string =>
   `${managementUrl}/#/queues/${encodeURIComponent(vhost)}/${encodeURIComponent(queueName)}`;
+
+const MAX_DIGEST_ITEMS = 15;
+
+export const formatQueueMonitorDigest = ({
+  items,
+  state,
+  vhost,
+  managementUrl,
+  checkedAt = new Date(),
+}: QueueDigestOptions): string => {
+  const checkedAtText = checkedAt.toLocaleString('vi-VN', {
+    timeZone: 'Asia/Bangkok',
+    hour12: false,
+  });
+  const visible = items.slice(0, MAX_DIGEST_ITEMS);
+  const overflowCount = items.length - visible.length;
+
+  const header =
+    state === 'recovered'
+      ? `✅ [NexHire] ${items.length} RabbitMQ queues recovered`
+      : `⚠️ [NexHire] ${items.length} RabbitMQ queue alerts`;
+
+  const lines = visible.map(({ queue, alertKind, threshold }) => {
+    const icon = state === 'recovered' ? '✅' : severityIcon(queue.messages, threshold);
+    return `${icon} ${queue.name} [${alertKind}] — ${queue.messages}/${threshold} msgs (consumers: ${queue.consumers})`;
+  });
+
+  if (overflowCount > 0) {
+    lines.push(`... and ${overflowCount} more queue(s).`);
+  }
+
+  return [
+    header,
+    `🧭 VHost: ${vhost} | 🕒 ${checkedAtText} (Asia/Bangkok)`,
+    '',
+    ...lines,
+    '',
+    `🔎 RabbitMQ UI: ${managementUrl}/#/queues`,
+  ].join('\n');
+};

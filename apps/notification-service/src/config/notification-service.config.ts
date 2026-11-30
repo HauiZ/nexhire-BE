@@ -8,6 +8,8 @@ const env = (key: string, fallback?: string): string | undefined => {
 
 const envNumber = (key: string, fallback: string): number => parseInt(env(key, fallback)!, 10);
 
+const envFloat = (key: string, fallback: string): number => parseFloat(env(key, fallback)!);
+
 export const notificationServiceConfig = registerAs('notificationService', () => ({
   port: envNumber('NOTIFICATION_SERVICE_PORT', '3008'),
   internalServiceToken: process.env.INTERNAL_SERVICE_TOKEN,
@@ -57,6 +59,8 @@ export const notificationServiceConfig = registerAs('notificationService', () =>
     dlqAlertCooldownMs: envNumber('QUEUE_MONITOR_DLQ_ALERT_COOLDOWN_MS', '1800000'),
     noConsumerAlertThreshold: envNumber('QUEUE_MONITOR_NO_CONSUMER_ALERT_THRESHOLD', '10'),
     noConsumerAlertCooldownMs: envNumber('QUEUE_MONITOR_NO_CONSUMER_ALERT_COOLDOWN_MS', '600000'),
+    consecutiveBreaches: envNumber('QUEUE_MONITOR_CONSECUTIVE_BREACHES', '2'),
+    recoveryRatio: envFloat('QUEUE_MONITOR_RECOVERY_RATIO', '0.8'),
     queues: process.env.QUEUE_MONITOR_QUEUES?.trim()
       ? process.env.QUEUE_MONITOR_QUEUES.split(',')
           .map((queue) => queue.trim())

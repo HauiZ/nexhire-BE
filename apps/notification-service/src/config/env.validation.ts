@@ -62,6 +62,8 @@ export const validationSchema = Joi.object({
   QUEUE_MONITOR_DLQ_ALERT_COOLDOWN_MS: Joi.number().default(1800000),
   QUEUE_MONITOR_NO_CONSUMER_ALERT_THRESHOLD: Joi.number().default(10),
   QUEUE_MONITOR_NO_CONSUMER_ALERT_COOLDOWN_MS: Joi.number().default(600000),
+  QUEUE_MONITOR_CONSECUTIVE_BREACHES: Joi.number().integer().min(1).default(2),
+  QUEUE_MONITOR_RECOVERY_RATIO: Joi.number().min(0.1).max(1).default(0.8),
   QUEUE_MONITOR_QUEUES: Joi.string().allow('').optional(),
   QUEUE_MONITOR_TEST_QUEUE: Joi.string().default('queue-monitor.test-backlog'),
   QUEUE_MONITOR_INCLUDE_TEST_QUEUE: Joi.boolean().optional(),
