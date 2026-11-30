@@ -3,9 +3,13 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
-import { formatQueueMonitorAlert, QueueAlertState } from './templates/queue-monitor-alert.template';
+import {
+  formatQueueMonitorAlert,
+  formatQueueMonitorDigest,
+  QueueAlertState,
+} from './templates/queue-monitor-alert.template';
 
-interface RabbitQueueResponse {
+export interface RabbitQueueResponse {
   name: string;
   messages: number;
   messages_ready: number;
@@ -15,12 +19,26 @@ interface RabbitQueueResponse {
 
 type QueueAlertKind = 'backlog' | 'dlq' | 'no-consumer';
 
+interface PendingAlert {
+  queue: RabbitQueueResponse;
+  alertKind: QueueAlertKind;
+  alertKey: string;
+}
+
+interface PendingRecovery {
+  queue: RabbitQueueResponse;
+  alertKind: QueueAlertKind;
+  activeAlertKeys: string[];
+}
+
 @Injectable()
 export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(QueueMonitorService.name);
   private timer?: NodeJS.Timeout;
   private running = false;
   private readonly lastAlertAtByQueue = new Map<string, number>();
+  private readonly lastAlertedCountByKey = new Map<string, number>();
+  private readonly breachStreakByKey = new Map<string, number>();
   private readonly activeAlerts = new Set<string>();
 
   constructor(
@@ -38,7 +56,7 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref?.();
     void this.run();
     this.logger.log(
-      `RabbitMQ queue monitor started intervalMs=${intervalMs} threshold=${this.alertThreshold()} queues=${this.startupQueueDescription()}`,
+      `RabbitMQ queue monitor started intervalMs=${intervalMs} threshold=${this.alertThreshold()} consecutiveBreaches=${this.consecutiveBreaches()} recoveryRatio=${this.recoveryRatio()} queues=${this.startupQueueDescription()}`,
     );
   }
 
@@ -48,20 +66,22 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async run(): Promise<void> {
+  async run(): Promise<void> {
     if (this.running) {
       return;
     }
     this.running = true;
     try {
-      const configuredQueues = this.configuredQueues();
-      if (configuredQueues.length) {
-        await Promise.all(configuredQueues.map((queueName) => this.checkQueue(queueName)));
-        return;
+      const queues = await this.collectQueues();
+      const pendingAlerts: PendingAlert[] = [];
+      const pendingRecoveries: PendingRecovery[] = [];
+
+      for (const queue of queues) {
+        this.evaluateQueueSnapshot(queue, pendingAlerts, pendingRecoveries);
       }
 
-      const queues = await this.fetchQueues();
-      await Promise.all(queues.map((queue) => this.checkQueueSnapshot(queue)));
+      await this.flushAlerts(pendingAlerts);
+      await this.flushRecoveries(pendingRecoveries);
     } catch (error) {
       const axiosError = error as AxiosError;
       this.logger.warn(`RabbitMQ queue monitor failed: ${axiosError.message}`);
@@ -70,54 +90,153 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async checkQueue(queueName: string): Promise<void> {
-    try {
-      const queue = await this.fetchQueue(queueName);
-      await this.checkQueueSnapshot(queue);
-    } catch (error) {
-      const axiosError = error as AxiosError;
-      if (axiosError.response?.status === 404) {
-        this.logger.warn(`RabbitMQ queue not found queue=${queueName}`);
-        return;
-      }
-      this.logger.warn(`RabbitMQ queue monitor failed queue=${queueName}: ${axiosError.message}`);
+  private async collectQueues(): Promise<RabbitQueueResponse[]> {
+    const configuredQueues = this.configuredQueues();
+    if (!configuredQueues.length) {
+      return this.fetchQueues();
     }
+
+    const results = await Promise.all(
+      configuredQueues.map(async (queueName) => {
+        try {
+          return await this.fetchQueue(queueName);
+        } catch (error) {
+          const axiosError = error as AxiosError;
+          if (axiosError.response?.status === 404) {
+            this.logger.warn(`RabbitMQ queue not found queue=${queueName}`);
+            return null;
+          }
+          this.logger.warn(
+            `RabbitMQ queue monitor failed queue=${queueName}: ${axiosError.message}`,
+          );
+          return null;
+        }
+      }),
+    );
+
+    return results.filter((queue): queue is RabbitQueueResponse => queue !== null);
   }
 
-  private async checkQueueSnapshot(queue: RabbitQueueResponse): Promise<void> {
+  private evaluateQueueSnapshot(
+    queue: RabbitQueueResponse,
+    pendingAlerts: PendingAlert[],
+    pendingRecoveries: PendingRecovery[],
+  ): void {
     const alertKind = this.alertKind(queue);
     if (alertKind) {
+      const alertKey = this.alertKey(queue.name, alertKind);
+      this.clearOtherBreachStreaks(queue.name, alertKey);
+
+      const streak = (this.breachStreakByKey.get(alertKey) ?? 0) + 1;
+      this.breachStreakByKey.set(alertKey, streak);
+
+      const requiredStreak = this.requiredBreachStreakFor(alertKind);
+      if (streak < requiredStreak) {
+        this.logger.warn(
+          `RabbitMQ queue breach pending streak=${streak}/${requiredStreak} kind=${alertKind} queue=${queue.name} messages=${queue.messages} consumers=${queue.consumers}`,
+        );
+        return;
+      }
+
+      if (this.shouldSuppressUnchangedDlq(alertKey, alertKind, queue.messages)) {
+        this.logger.debug(
+          `RabbitMQ DLQ alert suppressed (count unchanged) queue=${queue.name} messages=${queue.messages}`,
+        );
+        return;
+      }
+
+      const now = Date.now();
+      const lastAlertAt = this.lastAlertAtByQueue.get(alertKey);
+      if (lastAlertAt !== undefined && now - lastAlertAt < this.alertCooldownMsFor(alertKind)) {
+        this.logger.warn(
+          `RabbitMQ alert suppressed by cooldown kind=${alertKind} queue=${queue.name} messages=${queue.messages}`,
+        );
+        return;
+      }
+
       this.logger.warn(
         `RabbitMQ queue risk detected kind=${alertKind} queue=${queue.name} messages=${queue.messages} consumers=${queue.consumers} threshold=${this.alertThresholdFor(alertKind)}`,
       );
-      await this.alertBacklog(queue, alertKind);
+      pendingAlerts.push({ queue, alertKind, alertKey });
       return;
     }
 
+    this.clearBreachStreaks(queue.name);
+
     const activeAlertKeys = this.activeAlertKeys(queue.name);
-    if (activeAlertKeys.length) {
-      activeAlertKeys.forEach((key) => this.activeAlerts.delete(key));
+    if (activeAlertKeys.length && this.isRecovered(queue, activeAlertKeys)) {
       const recoveredKind = this.alertKindFromKey(activeAlertKeys[0]) ?? 'backlog';
-      await this.sendTelegramMessage(this.formatQueueAlert(queue, 'recovered', recoveredKind));
+      pendingRecoveries.push({ queue, alertKind: recoveredKind, activeAlertKeys });
     }
   }
 
-  private async alertBacklog(queue: RabbitQueueResponse, alertKind: QueueAlertKind): Promise<void> {
-    const now = Date.now();
-    const alertKey = this.alertKey(queue.name, alertKind);
-    const lastAlertAt = this.lastAlertAtByQueue.get(alertKey) ?? 0;
-    if (now - lastAlertAt < this.alertCooldownMsFor(alertKind)) {
-      this.logger.warn(
-        `RabbitMQ alert suppressed by cooldown kind=${alertKind} queue=${queue.name} messages=${queue.messages}`,
-      );
+  private async flushAlerts(pendingAlerts: PendingAlert[]): Promise<void> {
+    if (!pendingAlerts.length) {
       return;
     }
 
-    this.lastAlertAtByQueue.set(alertKey, now);
-    this.activeAlerts.add(alertKey);
-    const sent = await this.sendTelegramMessage(this.formatQueueAlert(queue, 'backlog', alertKind));
-    if (sent) {
+    const text =
+      pendingAlerts.length === 1
+        ? this.formatQueueAlert(pendingAlerts[0].queue, 'backlog', pendingAlerts[0].alertKind)
+        : formatQueueMonitorDigest({
+            items: pendingAlerts.map(({ queue, alertKind }) => ({
+              queue,
+              alertKind,
+              threshold: this.alertThresholdFor(alertKind),
+            })),
+            state: 'backlog',
+            vhost: this.vhost(),
+            managementUrl: this.managementUrl(),
+          });
+
+    const sent = await this.sendTelegramMessage(text);
+    if (!sent) {
+      return;
+    }
+
+    const now = Date.now();
+    for (const { queue, alertKind, alertKey } of pendingAlerts) {
+      this.lastAlertAtByQueue.set(alertKey, now);
+      this.lastAlertedCountByKey.set(alertKey, queue.messages);
+      this.activeAlerts.add(alertKey);
       this.logger.log(`RabbitMQ alert sent to Telegram kind=${alertKind} queue=${queue.name}`);
+    }
+  }
+
+  private async flushRecoveries(pendingRecoveries: PendingRecovery[]): Promise<void> {
+    if (!pendingRecoveries.length) {
+      return;
+    }
+
+    const text =
+      pendingRecoveries.length === 1
+        ? this.formatQueueAlert(
+            pendingRecoveries[0].queue,
+            'recovered',
+            pendingRecoveries[0].alertKind,
+          )
+        : formatQueueMonitorDigest({
+            items: pendingRecoveries.map(({ queue, alertKind }) => ({
+              queue,
+              alertKind,
+              threshold: this.alertThresholdFor(alertKind),
+            })),
+            state: 'recovered',
+            vhost: this.vhost(),
+            managementUrl: this.managementUrl(),
+          });
+
+    const sent = await this.sendTelegramMessage(text);
+    if (!sent) {
+      return;
+    }
+
+    for (const { queue, activeAlertKeys } of pendingRecoveries) {
+      for (const key of activeAlertKeys) {
+        this.activeAlerts.delete(key);
+        this.lastAlertedCountByKey.delete(key);
+      }
+      this.logger.log(`RabbitMQ recovery sent to Telegram queue=${queue.name}`);
     }
   }
 
@@ -247,9 +366,65 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
   private hasNoConsumerRisk(queue: RabbitQueueResponse): boolean {
     return (
       !queue.name.endsWith('.dlq') &&
+      !queue.name.endsWith('.retry') &&
       queue.messages >= this.noConsumerAlertThreshold() &&
       queue.consumers === 0
     );
+  }
+
+  private shouldSuppressUnchangedDlq(
+    alertKey: string,
+    alertKind: QueueAlertKind,
+    currentMessages: number,
+  ): boolean {
+    if (alertKind !== 'dlq' || !this.activeAlerts.has(alertKey)) {
+      return false;
+    }
+    const previousCount = this.lastAlertedCountByKey.get(alertKey) ?? 0;
+    return currentMessages <= previousCount;
+  }
+
+  private isRecovered(queue: RabbitQueueResponse, activeAlertKeys: string[]): boolean {
+    return activeAlertKeys.every((key) => {
+      const kind = this.alertKindFromKey(key);
+      if (kind === 'dlq') {
+        return queue.messages < this.dlqAlertThreshold();
+      }
+      if (kind === 'no-consumer') {
+        return (
+          queue.consumers > 0 ||
+          queue.messages <= this.recoveryCutoff(this.noConsumerAlertThreshold())
+        );
+      }
+      return queue.messages <= this.recoveryCutoff(this.alertThreshold());
+    });
+  }
+
+  private recoveryCutoff(threshold: number): number {
+    return Math.floor(threshold * this.recoveryRatio());
+  }
+
+  private requiredBreachStreakFor(alertKind: QueueAlertKind): number {
+    if (alertKind === 'dlq') {
+      return 1;
+    }
+    return this.consecutiveBreaches();
+  }
+
+  private clearBreachStreaks(queueName: string): void {
+    for (const key of this.breachStreakByKey.keys()) {
+      if (key.endsWith(`:${queueName}`)) {
+        this.breachStreakByKey.delete(key);
+      }
+    }
+  }
+
+  private clearOtherBreachStreaks(queueName: string, keepKey: string): void {
+    for (const key of this.breachStreakByKey.keys()) {
+      if (key.endsWith(`:${queueName}`) && key !== keepKey) {
+        this.breachStreakByKey.delete(key);
+      }
+    }
   }
 
   private alertNote(queue: RabbitQueueResponse, alertKind: QueueAlertKind): string | undefined {
@@ -318,6 +493,22 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
       'notificationService.queueMonitor.noConsumerAlertCooldownMs',
       600000,
     );
+  }
+
+  private consecutiveBreaches(): number {
+    const value = this.configService.get<number>(
+      'notificationService.queueMonitor.consecutiveBreaches',
+      2,
+    );
+    return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 2;
+  }
+
+  private recoveryRatio(): number {
+    const value = this.configService.get<number>(
+      'notificationService.queueMonitor.recoveryRatio',
+      0.8,
+    );
+    return Number.isFinite(value) && value >= 0.1 && value <= 1 ? value : 0.8;
   }
 
   private alertThresholdFor(alertKind: QueueAlertKind): number {
