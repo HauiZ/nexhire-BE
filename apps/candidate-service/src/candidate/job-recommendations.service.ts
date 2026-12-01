@@ -54,9 +54,14 @@ type SemanticResult = {
 const MIN_SEMANTIC_RECOMMENDATION_SCORE = 0.36;
 
 const STOP = new Set(
-  'a an the and or of to in on for with from as at by is are be this that have has can will we you your our no not without va và các của cho với một những được trong là có không từ về đã sẽ hoặc'.split(
-    ' ',
-  ),
+  (
+    'a an the and or of to in on for with from as at by is are be this that have has can will we you your our no not without ' +
+    'va và các của cho với một những được trong là có không từ về đã sẽ hoặc ' +
+    'api apis application applications build building code cv design develop development engineer engineering experience experienced ' +
+    'good knowledge language languages management platform position reliable requirement requirements responsibilities role ' +
+    'service services skill skills software strong system systems team using work working year years ' +
+    'kinh nghiệm kỹ năng làm việc phát triển ứng dụng hệ thống công ty vị trí yêu cầu ưu tiên'
+  ).split(' '),
 );
 const canonical = (value: unknown): unknown =>
   Array.isArray(value)
@@ -506,8 +511,13 @@ export class JobRecommendationsService {
           { source: 'DESCRIPTION', text: job.description },
         ]);
         const matches = [...jobTerms.keys()].filter((term) => cvTerms.has(term)).sort();
+        const titleSkillScore = matches.filter((term) => {
+          const sources = jobTerms.get(term)!;
+          return sources.has('TITLE') || sources.has('SKILLS');
+        }).length;
         return {
           keywordScore: matches.length,
+          titleSkillScore,
           matchedTerms: matches.slice(0, 20).map((term) => ({
             term,
             cvSources: [...cvTerms.get(term)!].sort(),
@@ -519,6 +529,7 @@ export class JobRecommendationsService {
       .filter((item) => item.keywordScore > 0)
       .sort(
         (a, b) =>
+          b.titleSkillScore - a.titleSkillScore ||
           b.keywordScore - a.keywordScore ||
           Date.parse(b.job.publishedAt) - Date.parse(a.job.publishedAt) ||
           (a.job.id < b.job.id ? -1 : a.job.id > b.job.id ? 1 : 0),

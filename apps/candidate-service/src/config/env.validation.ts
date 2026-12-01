@@ -38,6 +38,7 @@ export const validationSchema = Joi.object({
   JOB_SERVICE_URL: Joi.string().uri().default('http://localhost:3004'),
   MATCHING_SERVICE_URL: Joi.string().uri().default('http://localhost:3007'),
   CANDIDATE_SERVICE_HTTP_TIMEOUT_MS: Joi.number().default(30000),
+  CANDIDATE_JOB_RECOMMENDATIONS_SEMANTIC_ENABLED: Joi.boolean().default(false),
   CV_DOCUMENT_CLEANUP_SWEEP_INTERVAL_MS: Joi.number().min(60000).default(3600000),
   CV_DOCUMENT_CLEANUP_DELETED_GRACE_DAYS: Joi.number().min(1).default(30),
   CV_DOCUMENT_CLEANUP_TERMINAL_APPLICATION_RETENTION_DAYS: Joi.number().min(1).default(180),
