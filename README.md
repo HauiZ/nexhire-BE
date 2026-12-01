@@ -54,6 +54,16 @@ npm run start:all
 > The per-service databases + users are created automatically on a fresh Postgres volume by `scripts/init-databases.sql`.
 > Matching-service has extra Python setup and migration notes in `api-docs/matching-service.md`.
 
+### Local prerequisite for `cv-parsing-service` (Poppler / `pdftohtml`)
+
+- Admin PDF CV template layout import (`POST /api/v1/admin/cv-template-designs`) relies on Poppler's `pdftohtml` binary on `PATH` (there is no paid AI layout fallback).
+- Docker builds (`Dockerfile` and `apps/cv-parsing-service/Dockerfile`) already install `poppler-utils`.
+- When running `cv-parsing-service` directly on your host OS (`npm run start:all` or `npm run start:cv-parsing-service`), install Poppler locally and ensure `pdftohtml` is on `PATH`:
+  - Windows: `winget install oschwartz10612.Poppler` (or `scoop install poppler` / `choco install poppler`) and add its `bin/` folder to `PATH`
+  - macOS: `brew install poppler`
+  - Linux: `sudo apt-get install -y poppler-utils` (or `apk add poppler-utils`)
+- After installing Poppler and updating `PATH`, **restart** your terminal and `cv-parsing-service` so the updated `PATH` takes effect, then verify with `pdftohtml -v`. If `pdftohtml` is missing, `cv-parsing-service` logs a startup warning and template layout import jobs fail with `TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED`.
+
 Then open:
 
 - Swagger UI: `http://localhost:3000/api/docs`

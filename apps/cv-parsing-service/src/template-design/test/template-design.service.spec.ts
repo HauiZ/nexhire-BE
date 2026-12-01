@@ -354,6 +354,26 @@ describe('TemplateDesignService', () => {
       });
     });
 
+    it('giữ thông báo lỗi chi tiết khi trích layout PDF thất bại và không fallback sang AI layout', async () => {
+      pdfLayoutExtractor.extract.mockRejectedValue(
+        new ServiceUnavailableException({
+          code: ERROR_CODES.TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED,
+          message:
+            'PDF layout extractor (pdftohtml) is not installed or missing from PATH; install Poppler and restart cv-parsing-service',
+        }),
+      );
+
+      await service.process('job-1');
+
+      expect(designClient.designCanvas).not.toHaveBeenCalled();
+      expect(lastSaved()).toMatchObject({
+        status: CvParseRequestStatus.FAILED,
+        errorCode: ERROR_CODES.TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED,
+        errorMessage:
+          'PDF layout extractor (pdftohtml) is not installed or missing from PATH; install Poppler and restart cv-parsing-service',
+      });
+    });
+
     it('ghi FAILED với CANVAS_INVALID khi sanitizer loại hết element', async () => {
       sanitizer.sanitize.mockImplementation(() => {
         throw new UnprocessableEntityException({
