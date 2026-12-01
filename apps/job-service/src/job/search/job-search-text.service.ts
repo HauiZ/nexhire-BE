@@ -285,7 +285,9 @@ export class JobSearchTextService {
   }
 
   expandLocationTerms(location: string): string[] {
-    const normalized = this.normalize(location);
+    const normalized = this.normalize(location)
+      .replace(/^(thanh pho|tp|tinh)\s+/i, '')
+      .trim();
     if (!normalized) {
       return [];
     }
