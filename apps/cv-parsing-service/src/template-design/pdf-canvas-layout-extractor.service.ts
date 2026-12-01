@@ -1,12 +1,11 @@
-import { execFile } from 'child_process';
+import { execFile, type ExecFileException } from 'child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { basename, extname, join } from 'path';
-import { promisify } from 'util';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 
-import { type ParsedResume } from '@nexhire/shared';
+import { ERROR_CODES, type ParsedResume } from '@nexhire/shared';
 
 import { CV_BINDING_PLACEHOLDERS } from './canvas-design.constants';
 import {
@@ -21,9 +20,17 @@ import {
 } from './canvas.types';
 import { DocumentBuffer } from './openai-template-design.client';
 
-const execFileAsync = promisify(execFile);
 const MAX_PAGES = 3;
+const PDFTOHTML_BINARY = 'pdftohtml';
 const PDFTOHTML_TIMEOUT_MS = 15000;
+const PDFTOHTML_STARTUP_CHECK_TIMEOUT_MS = 3000;
+const WINDOWS_DLL_INIT_STATUS_CODES = new Set([
+  0xc0000142, // STATUS_DLL_INIT_FAILED
+  0xc0000135, // STATUS_DLL_NOT_FOUND
+  0xc0000138, // STATUS_ORDINAL_NOT_FOUND
+  0xc0000139, // STATUS_ENTRYPOINT_NOT_FOUND
+  0xc000007b, // STATUS_INVALID_IMAGE_FORMAT
+]);
 
 interface PdfFontSpec {
   size: number;
@@ -78,8 +85,25 @@ export interface PdfCanvasLayoutExtraction {
  * rồi để sanitizer xử lý binding/PII như các output AI khác.
  */
 @Injectable()
-export class PdfCanvasLayoutExtractorService {
+export class PdfCanvasLayoutExtractorService implements OnModuleInit {
   private readonly logger = new Logger(PdfCanvasLayoutExtractorService.name);
+
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.runPdftohtml(['-v'], { timeout: PDFTOHTML_STARTUP_CHECK_TIMEOUT_MS });
+    } catch (error) {
+      if (this.isMissingBinaryError(error)) {
+        this.logger.warn(
+          'pdftohtml (Poppler) was not found on PATH. Admin PDF template layout extraction will fail with TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED until Poppler is installed and cv-parsing-service is restarted.',
+        );
+        return;
+      }
+
+      this.logger.warn(
+        `pdftohtml (Poppler) startup check failed (${this.describeExecError(error)}). Admin PDF template layout extraction will fail with TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED until Poppler is healthy.`,
+      );
+    }
+  }
 
   async extract(
     document: DocumentBuffer,
@@ -93,8 +117,7 @@ export class PdfCanvasLayoutExtractorService {
     try {
       artifacts = await this.extractArtifacts(document.data);
     } catch (error) {
-      this.logger.warn(`PDF layout extraction skipped: ${String(error)}`);
-      return null;
+      throw this.toLayoutExtractionException(error);
     }
 
     const pages = this.parsePages(artifacts.xml).slice(0, MAX_PAGES);
@@ -103,6 +126,7 @@ export class PdfCanvasLayoutExtractorService {
     );
     const usablePages = designPages.filter((page) => page.elements.length > 0);
     if (usablePages.length === 0) {
+      this.logger.warn('PDF layout extraction produced no usable text or embedded image elements');
       return null;
     }
 
@@ -124,16 +148,163 @@ export class PdfCanvasLayoutExtractorService {
 
     try {
       await writeFile(file, pdf);
-      const { stdout } = await execFileAsync('pdftohtml', ['-xml', '-stdout', file], {
-        timeout: PDFTOHTML_TIMEOUT_MS,
-        maxBuffer: 8 * 1024 * 1024,
-      });
+      const { stdout } = await this.runPdftohtml(['-xml', '-stdout', file], { cwd: dir });
       const images = await this.readExtractedImages(dir);
 
       return { xml: stdout, images };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  private runPdftohtml(
+    args: string[],
+    options: { timeout?: number; cwd?: string } = {},
+  ): Promise<{ stdout: string; stderr: string }> {
+    const timeout = options.timeout ?? PDFTOHTML_TIMEOUT_MS;
+
+    return new Promise((resolve, reject) => {
+      execFile(
+        PDFTOHTML_BINARY,
+        args,
+        {
+          timeout,
+          maxBuffer: 8 * 1024 * 1024,
+          windowsHide: true,
+          ...(options.cwd ? { cwd: options.cwd } : {}),
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const execError = error as ExecFileException & {
+              stdout?: string | Buffer;
+              stderr?: string | Buffer;
+            };
+            if (stdout !== undefined) {
+              execError.stdout = stdout;
+            }
+            if (stderr !== undefined) {
+              execError.stderr = stderr;
+            }
+            reject(execError);
+            return;
+          }
+
+          resolve({
+            stdout: Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout ?? ''),
+            stderr: Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? ''),
+          });
+        },
+      );
+    });
+  }
+
+  private toLayoutExtractionException(error: unknown): ServiceUnavailableException {
+    if (error instanceof ServiceUnavailableException) {
+      return error;
+    }
+
+    if (this.isMissingBinaryError(error)) {
+      this.logger.error(
+        'PDF layout extraction failed: pdftohtml binary was not found on PATH. Install poppler-utils / Poppler and restart cv-parsing-service.',
+      );
+      return new ServiceUnavailableException({
+        code: ERROR_CODES.TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED,
+        message:
+          'PDF layout extractor (pdftohtml) is not installed or missing from PATH; install Poppler and restart cv-parsing-service',
+      });
+    }
+
+    this.logger.error(`PDF layout extraction failed: ${this.describeExecError(error)}`);
+    return new ServiceUnavailableException({
+      code: ERROR_CODES.TEMPLATE_DESIGN.LAYOUT_EXTRACTION_FAILED,
+      message: this.executionFailureMessage(error),
+    });
+  }
+
+  private isMissingBinaryError(error: unknown): boolean {
+    const err = error as NodeJS.ErrnoException | undefined;
+    if (err?.code !== 'ENOENT') {
+      return false;
+    }
+    return (
+      !err.syscall || err.syscall.includes(PDFTOHTML_BINARY) || err.syscall.startsWith('spawn')
+    );
+  }
+
+  private executionFailureMessage(error: unknown): string {
+    const execError = error as {
+      code?: string | number;
+      killed?: boolean;
+      signal?: string | null;
+    };
+
+    if (execError?.killed || execError?.signal === 'SIGTERM' || execError?.code === 'ETIMEDOUT') {
+      return 'PDF layout extraction timed out while running pdftohtml';
+    }
+
+    if (execError?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      return 'PDF layout extraction exceeded the maximum output buffer size';
+    }
+
+    const dllInitHex = this.getWindowsDllInitHexCode(execError);
+    if (dllInitHex) {
+      return `PDF layout extraction failed because pdftohtml failed during Windows DLL/process initialization (${dllInitHex}); verify Poppler runtime dependencies and restart cv-parsing-service`;
+    }
+
+    return 'PDF layout extraction failed while running pdftohtml (the PDF may be corrupt, password-protected, or unreadable)';
+  }
+
+  private getWindowsDllInitHexCode(error: unknown): string | null {
+    const code = (error as { code?: string | number } | undefined)?.code;
+    if (typeof code !== 'number' || !Number.isInteger(code)) {
+      return null;
+    }
+
+    const uint32 = code >>> 0;
+    if (WINDOWS_DLL_INIT_STATUS_CODES.has(uint32)) {
+      return `0x${uint32.toString(16).toUpperCase()}`;
+    }
+
+    return null;
+  }
+
+  private describeExecError(error: unknown): string {
+    if (!error || typeof error !== 'object') {
+      return String(error);
+    }
+
+    const execError = error as {
+      code?: string | number;
+      killed?: boolean;
+      signal?: string | null;
+      stderr?: string | Buffer;
+      message?: string;
+    };
+
+    const stderr =
+      typeof execError.stderr === 'string'
+        ? execError.stderr
+        : Buffer.isBuffer(execError.stderr)
+          ? execError.stderr.toString('utf8')
+          : '';
+    const normalizedStderr = stderr.replace(/\s+/g, ' ').trim().slice(0, 500);
+    const dllInitHex = this.getWindowsDllInitHexCode(execError);
+    const codePart =
+      execError.code !== undefined
+        ? dllInitHex
+          ? `code=${String(execError.code)} (${dllInitHex})`
+          : `code=${String(execError.code)}`
+        : null;
+
+    const parts = [
+      codePart,
+      execError.signal ? `signal=${execError.signal}` : null,
+      execError.killed ? 'killed=true' : null,
+      normalizedStderr ? `stderr=${normalizedStderr}` : null,
+      !normalizedStderr && execError.message ? `message=${execError.message}` : null,
+    ].filter(Boolean);
+
+    return parts.length > 0 ? parts.join(' ') : String(error);
   }
 
   private parsePages(xml: string): PdfPage[] {
