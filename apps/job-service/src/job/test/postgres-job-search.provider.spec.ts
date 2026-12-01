@@ -223,4 +223,25 @@ describe('PostgresJobSearchProvider', () => {
     expect(res.data[2].companyLogoUrl).toBe('https://cdn.example/doc-other.png');
     expect(res.data[3].companyLogoUrl).toBe('https://static/a.png');
   });
+
+  it('expands location aliases when filtering by city name', async () => {
+    const { makeQb, calls } = createMockQueryBuilder([[[buildJob()], 1]]);
+    const jobRepo = { createQueryBuilder: jest.fn(makeQb) } as unknown as Repository<Job>;
+    const provider = new PostgresJobSearchProvider(
+      searchTextService,
+      documentClientService as unknown as DocumentClientService,
+      jobRepo,
+    );
+
+    await provider.searchPublicJobs(makeQuery({ location: 'Hồ Chí Minh' }));
+
+    expect(calls.setParameters).toContainEqual({
+      location0: '%ho chi minh%',
+      location1: '%hcm%',
+      location2: '%tphcm%',
+      location3: '%tp hcm%',
+      location4: '%sai gon%',
+      location5: '%saigon%',
+    });
+  });
 });

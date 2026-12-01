@@ -13,6 +13,14 @@ export class AddJobSearchTrigramIndexes1796000000000 implements MigrationInterfa
       CREATE INDEX IF NOT EXISTS "idx_jobs_search_skills_trgm"
       ON "jobs" USING GIN ("search_skills" gin_trgm_ops)
     `);
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "idx_jobs_search_company_name_trgm"
+      ON "jobs" USING GIN ("search_company_name" gin_trgm_ops)
+    `);
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "idx_jobs_search_location_trgm"
+      ON "jobs" USING GIN ("search_location" gin_trgm_ops)
+    `);
 
     const normalizeTechSql = (col: string) => `
       trim(regexp_replace(
@@ -56,6 +64,8 @@ export class AddJobSearchTrigramIndexes1796000000000 implements MigrationInterfa
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_jobs_search_location_trgm"`);
+    await queryRunner.query(`DROP INDEX IF EXISTS "idx_jobs_search_company_name_trgm"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_jobs_search_skills_trgm"`);
     await queryRunner.query(`DROP INDEX IF EXISTS "idx_jobs_search_title_trgm"`);
   }
