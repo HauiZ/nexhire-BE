@@ -55,6 +55,8 @@ describe('JobSearchTextService', () => {
       'sai gon',
       'saigon',
     ]);
-    expect(service.expandLocationTerms('Cần Thơ')).toEqual(['can tho']);
+    expect(service.expandLocationTerms('TP. Cần Thơ')).toEqual(['can tho']);
+    expect(service.expandLocationTerms('Tỉnh Bình Dương')).toEqual(['binh duong']);
+    expect(service.expandLocationTerms('Thành phố Hải Phòng')).toEqual(['hai phong']);
   });
 });
