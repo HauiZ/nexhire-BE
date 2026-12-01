@@ -78,6 +78,12 @@ export class PublicJobQueryDto extends PaginationQueryDto {
   @Min(0)
   salaryMax?: number;
 
+  @ApiPropertyOptional({ example: 'VND', description: 'Currency for salaryMin/salaryMax filters' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  salaryCurrency?: string;
+
   @ApiPropertyOptional({ enum: JobSearchSort, default: JobSearchSort.RELEVANCE })
   @IsOptional()
   @IsEnum(JobSearchSort)
