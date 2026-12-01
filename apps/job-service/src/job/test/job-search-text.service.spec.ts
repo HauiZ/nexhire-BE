@@ -36,4 +36,25 @@ describe('JobSearchTextService', () => {
   it('escapes regex metacharacters safely', () => {
     expect(service.escapeRegex('c++ (test)')).toBe('c\\+\\+ \\(test\\)');
   });
+
+  it('expands bilingual Vietnamese/English phrases and strips natural stop words', () => {
+    expect(service.buildTsQuery('tìm việc lập trình viên tại Hà Nội')).toBe(
+      '((lap:* & trinh:*) | dev:* | developer:*) & ((ha:* & noi:*) | hanoi:* | hn:*)',
+    );
+    expect(service.buildTsQuery('nhân sự HCM')).toBe(
+      '((nhan:* & su:*) | hr:* | recruiter:*) & ((ho:* & chi:* & minh:*) | hcm:* | tphcm:* | (sai:* & gon:*) | saigon:*)',
+    );
+  });
+
+  it('expands location filter aliases for major Vietnamese cities', () => {
+    expect(service.expandLocationTerms('TP.HCM')).toEqual([
+      'ho chi minh',
+      'hcm',
+      'tphcm',
+      'tp hcm',
+      'sai gon',
+      'saigon',
+    ]);
+    expect(service.expandLocationTerms('Cần Thơ')).toEqual(['can tho']);
+  });
 });

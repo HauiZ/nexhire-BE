@@ -39,7 +39,67 @@ const SYNONYM_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
   ['vue', 'vuejs'],
   ['nest', 'nestjs'],
   ['express', 'expressjs'],
-  ['qa', 'tester'],
+  ['qa', 'tester', 'testing'],
+  ['dev', 'developer'],
+  ['intern', 'internship'],
+  ['hr', 'recruiter'],
+  ['sale', 'sales'],
+  ['accountant', 'accounting'],
+  ['design', 'designer'],
+];
+
+interface BilingualPhraseGroup {
+  phrases: ReadonlyArray<string>;
+  tsExpression: string;
+}
+
+const BILINGUAL_PHRASE_GROUPS: ReadonlyArray<BilingualPhraseGroup> = [
+  {
+    phrases: ['lap trinh vien', 'lap trinh'],
+    tsExpression: '((lap:* & trinh:*) | dev:* | developer:*)',
+  },
+  {
+    phrases: ['nhan su'],
+    tsExpression: '((nhan:* & su:*) | hr:* | recruiter:*)',
+  },
+  {
+    phrases: ['ke toan'],
+    tsExpression: '((ke:* & toan:*) | accountant:* | accounting:*)',
+  },
+  {
+    phrases: ['kinh doanh', 'ban hang'],
+    tsExpression: '((kinh:* & doanh:*) | (ban:* & hang:*) | sale:* | sales:*)',
+  },
+  {
+    phrases: ['thiet ke'],
+    tsExpression: '((thiet:* & ke:*) | design:* | designer:*)',
+  },
+  {
+    phrases: ['thuc tap sinh', 'thuc tap'],
+    tsExpression: '((thuc:* & tap:*) | intern:* | internship:*)',
+  },
+  {
+    phrases: ['kiem thu'],
+    tsExpression: '((kiem:* & thu:*) | qa:* | tester:* | testing:*)',
+  },
+  {
+    phrases: ['ho chi minh', 'tp hcm', 'tphcm', 'sai gon', 'saigon', 'hcm'],
+    tsExpression: '((ho:* & chi:* & minh:*) | hcm:* | tphcm:* | (sai:* & gon:*) | saigon:*)',
+  },
+  {
+    phrases: ['ha noi', 'hanoi', 'hn'],
+    tsExpression: '((ha:* & noi:*) | hanoi:* | hn:*)',
+  },
+  {
+    phrases: ['da nang', 'danang'],
+    tsExpression: '((da:* & nang:*) | danang:*)',
+  },
+];
+
+const LOCATION_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ['ho chi minh', 'hcm', 'tphcm', 'tp hcm', 'sai gon', 'saigon'],
+  ['ha noi', 'hanoi', 'hn'],
+  ['da nang', 'danang'],
 ];
 
 const SYNONYM_MAP: ReadonlyMap<string, ReadonlyArray<string>> = (() => {
@@ -52,18 +112,73 @@ const SYNONYM_MAP: ReadonlyMap<string, ReadonlyArray<string>> = (() => {
   return map;
 })();
 
+const WORD_TO_BILINGUAL_EXPR: ReadonlyMap<string, string> = new Map([
+  ['dev', '((lap:* & trinh:*) | dev:* | developer:*)'],
+  ['developer', '((lap:* & trinh:*) | dev:* | developer:*)'],
+  ['hr', '((nhan:* & su:*) | hr:* | recruiter:*)'],
+  ['accountant', '((ke:* & toan:*) | accountant:* | accounting:*)'],
+  ['accounting', '((ke:* & toan:*) | accountant:* | accounting:*)'],
+  ['sale', '((kinh:* & doanh:*) | (ban:* & hang:*) | sale:* | sales:*)'],
+  ['sales', '((kinh:* & doanh:*) | (ban:* & hang:*) | sale:* | sales:*)'],
+  ['design', '((thiet:* & ke:*) | design:* | designer:*)'],
+  ['designer', '((thiet:* & ke:*) | design:* | designer:*)'],
+  ['intern', '((thuc:* & tap:*) | intern:* | internship:*)'],
+  ['internship', '((thuc:* & tap:*) | intern:* | internship:*)'],
+  ['qa', '((kiem:* & thu:*) | qa:* | tester:* | testing:*)'],
+  ['tester', '((kiem:* & thu:*) | qa:* | tester:* | testing:*)'],
+  ['hcm', '((ho:* & chi:* & minh:*) | hcm:* | tphcm:* | (sai:* & gon:*) | saigon:*)'],
+  ['tphcm', '((ho:* & chi:* & minh:*) | hcm:* | tphcm:* | (sai:* & gon:*) | saigon:*)'],
+  ['saigon', '((ho:* & chi:* & minh:*) | hcm:* | tphcm:* | (sai:* & gon:*) | saigon:*)'],
+  ['hanoi', '((ha:* & noi:*) | hanoi:* | hn:*)'],
+  ['hn', '((ha:* & noi:*) | hanoi:* | hn:*)'],
+  ['danang', '((da:* & nang:*) | danang:*)'],
+]);
+
 @Injectable()
 export class JobSearchTextService {
   private readonly genericQueryTerms = new Set([
+    // Vietnamese filler/stop words
+    'cac',
+    'can',
+    'cho',
+    'co',
     'cong',
-    'job',
+    'cua',
+    'dung',
+    'khong',
     'ky',
+    'la',
     'lam',
+    'mot',
+    'muon',
     'nang',
     'nghe',
+    'nhung',
+    'tai',
     'tim',
     'tuyen',
+    'va',
     'viec',
+    'voi',
+    // English filler/stop words
+    'and',
+    'at',
+    'for',
+    'from',
+    'hiring',
+    'in',
+    'job',
+    'jobs',
+    'looking',
+    'needed',
+    'of',
+    'on',
+    'opening',
+    'position',
+    'role',
+    'the',
+    'to',
+    'with',
   ]);
 
   buildSearchFields(
@@ -121,21 +236,65 @@ export class JobSearchTextService {
   }
 
   buildTsQuery(value: string, mode: TsQueryMode = 'and'): string {
-    const terms = this.extractSearchTerms(value);
-    if (terms.length === 0) {
+    const expressions = this.extractTsExpressions(value);
+    if (expressions.length === 0) {
       return '';
     }
     const operator = mode === 'or' ? ' | ' : ' & ';
-    return terms
-      .map((term) => {
-        const synonyms = SYNONYM_MAP.get(term);
-        if (synonyms && synonyms.length > 1) {
-          const expanded = synonyms.map((syn) => `${syn.replace(/'/g, "''")}:*`).join(' | ');
-          return `(${expanded})`;
+    return expressions.join(operator);
+  }
+
+  extractTsExpressions(value: string): string[] {
+    let remaining = this.normalize(value);
+    if (!remaining) {
+      return [];
+    }
+
+    const expressions = new Set<string>();
+
+    for (const group of BILINGUAL_PHRASE_GROUPS) {
+      for (const phrase of group.phrases) {
+        if (!phrase.includes(' ')) {
+          continue;
         }
-        return `${term.replace(/'/g, "''")}:*`;
-      })
-      .join(operator);
+        const pattern = new RegExp(`(^|\\s)${this.escapeRegex(phrase)}(?=$|\\s)`, 'g');
+        if (pattern.test(remaining)) {
+          expressions.add(group.tsExpression);
+          remaining = remaining.replace(pattern, ' ').replace(/\s+/g, ' ').trim();
+        }
+      }
+    }
+
+    const terms = this.extractSearchTerms(remaining);
+    for (const term of terms) {
+      const bilingualExpr = WORD_TO_BILINGUAL_EXPR.get(term);
+      if (bilingualExpr) {
+        expressions.add(bilingualExpr);
+        continue;
+      }
+      const synonyms = SYNONYM_MAP.get(term);
+      if (synonyms && synonyms.length > 1) {
+        const expanded = synonyms.map((syn) => `${syn.replace(/'/g, "''")}:*`).join(' | ');
+        expressions.add(`(${expanded})`);
+        continue;
+      }
+      expressions.add(`${term.replace(/'/g, "''")}:*`);
+    }
+
+    return Array.from(expressions);
+  }
+
+  expandLocationTerms(location: string): string[] {
+    const normalized = this.normalize(location);
+    if (!normalized) {
+      return [];
+    }
+    for (const group of LOCATION_ALIAS_GROUPS) {
+      if (group.some((alias) => normalized === alias || normalized.includes(alias))) {
+        return [...group];
+      }
+    }
+    return [normalized];
   }
 
   buildFuzzyQuery(value: string): string {

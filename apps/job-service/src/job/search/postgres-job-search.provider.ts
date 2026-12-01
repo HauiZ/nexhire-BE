@@ -120,12 +120,12 @@ export class PostgresJobSearchProvider implements JobSearchProvider {
       return [[], 0];
     }
 
-    const terms = this.searchTextService.extractSearchTerms(rawQuery);
-    if (terms.length === 0) {
+    const expressions = this.searchTextService.extractTsExpressions(rawQuery);
+    if (expressions.length === 0) {
       return this.runQuery(buildBaseQuery, query, { mode: 'none' });
     }
 
-    const andTsQuery = this.searchTextService.buildTsQuery(rawQuery, 'and');
+    const andTsQuery = expressions.join(' & ');
     const [andJobs, andTotal] = await this.runQuery(buildBaseQuery, query, {
       mode: 'fts',
       tsQuery: andTsQuery,
@@ -134,8 +134,8 @@ export class PostgresJobSearchProvider implements JobSearchProvider {
       return [andJobs, andTotal];
     }
 
-    if (terms.length > 1) {
-      const orTsQuery = this.searchTextService.buildTsQuery(rawQuery, 'or');
+    if (expressions.length > 1) {
+      const orTsQuery = expressions.join(' | ');
       const [orJobs, orTotal] = await this.runQuery(buildBaseQuery, query, {
         mode: 'fts',
         tsQuery: orTsQuery,
@@ -194,8 +194,12 @@ export class PostgresJobSearchProvider implements JobSearchProvider {
           where
             .where('similarity(job.searchTitle, :fuzzyQuery) >= :fuzzySimThreshold')
             .orWhere('similarity(job.searchSkills, :fuzzyQuery) >= :fuzzySimThreshold')
+            .orWhere('similarity(job.searchCompanyName, :fuzzyQuery) >= :fuzzySimThreshold')
+            .orWhere('similarity(job.searchLocation, :fuzzyQuery) >= :fuzzySimThreshold')
             .orWhere('word_similarity(:fuzzyQuery, job.searchTitle) >= :fuzzyWordThreshold')
-            .orWhere('word_similarity(:fuzzyQuery, job.searchSkills) >= :fuzzyWordThreshold');
+            .orWhere('word_similarity(:fuzzyQuery, job.searchSkills) >= :fuzzyWordThreshold')
+            .orWhere('word_similarity(:fuzzyQuery, job.searchCompanyName) >= :fuzzyWordThreshold')
+            .orWhere('word_similarity(:fuzzyQuery, job.searchLocation) >= :fuzzyWordThreshold');
         }),
         {
           fuzzyQuery: textFilter.fuzzyQuery,
@@ -206,8 +210,12 @@ export class PostgresJobSearchProvider implements JobSearchProvider {
         `GREATEST(
           word_similarity(:fuzzyQuery, job.searchTitle),
           word_similarity(:fuzzyQuery, job.searchSkills),
+          word_similarity(:fuzzyQuery, job.searchCompanyName),
+          word_similarity(:fuzzyQuery, job.searchLocation),
           similarity(job.searchTitle, :fuzzyQuery),
-          similarity(job.searchSkills, :fuzzyQuery)
+          similarity(job.searchSkills, :fuzzyQuery),
+          similarity(job.searchCompanyName, :fuzzyQuery),
+          similarity(job.searchLocation, :fuzzyQuery)
         )`,
         'search_rank',
       );
@@ -242,9 +250,24 @@ export class PostgresJobSearchProvider implements JobSearchProvider {
         .setParameters(skillParams);
     }
     if (query.location) {
-      qb.andWhere('job.searchLocation ILIKE :location', {
-        location: `%${this.searchTextService.normalize(query.location)}%`,
-      });
+      const locationTerms = this.searchTextService.expandLocationTerms(query.location);
+      if (locationTerms.length > 0) {
+        const locationParams: Record<string, string> = Object.fromEntries(
+          locationTerms.map((term, index) => [`location${index}`, `%${term}%`]),
+        );
+        qb.andWhere(
+          new Brackets((where) => {
+            for (const [index] of locationTerms.entries()) {
+              const condition = `job.searchLocation ILIKE :location${index}`;
+              if (index === 0) {
+                where.where(condition);
+              } else {
+                where.orWhere(condition);
+              }
+            }
+          }),
+        ).setParameters(locationParams);
+      }
     }
     if (query.employmentType) {
       qb.andWhere('job.employmentType = :employmentType', { employmentType: query.employmentType });
