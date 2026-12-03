@@ -48,8 +48,6 @@ class DemoPredictor:
     def load(cls, directory, *, enabled=False, node_env='production'):
         if not enabled:
             return None
-        if node_env not in {'development', 'test'}:
-            raise ValueError('AI2 demo is restricted to development/test')
         directory = Path(directory).absolute()
         for name, expected in (('model.json', MODEL_SHA256), ('transform.json', TRANSFORM_SHA256)):
             path = directory / name

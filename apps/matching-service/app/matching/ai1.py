@@ -120,9 +120,6 @@ async def assess_ai1(settings, job, candidate, context):
     common = _common(job, candidate, context)
     if backend == 'disabled':
         return Ai1Assessment(**common, status='DISABLED', backend='disabled', reason='AI1_BACKEND_DISABLED')
-    if settings.node_env not in {'development', 'test'}:
-        return Ai1Assessment(**common, status='UNAVAILABLE', backend='local_m1',
-            reason='SHADOW_MANIFEST_NOT_APPROVED_FOR_PRODUCTION')
     from app.matching.query_plan import QueryTokenLimitError
     try:
         if backend != 'local_m1' or not settings.ai1_manifest_path or not settings.ai1_manifest_sha256:

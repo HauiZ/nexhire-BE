@@ -172,13 +172,11 @@ class Ai1PipelineTests(unittest.TestCase):
         self.assertNotIn('secret', result.model_dump_json())
         self.assertEqual(hr_review_snapshot(self.stored(result))['assessmentStatus'], 'UNAVAILABLE')
 
-    def test_shadow_checkpoint_cannot_be_enabled_in_production(self):
-        for environment in ('production', 'staging', 'Production'):
-            self.settings.node_env = environment
-            with patch('app.matching.ai1.load_backend') as loader:
-                result = asyncio.run(assess_ai1(self.settings, self.job, self.candidate, self.context))
-            loader.assert_not_called()
-            self.assertEqual(result.status, 'UNAVAILABLE')
+    def test_pinned_manifest_can_be_enabled_in_production(self):
+        self.settings.node_env = 'production'
+        result = self.assess()
+        self.assertEqual(result.status, 'READY')
+        self.assertEqual(result.backend, 'local_m1')
 
     def test_current_hr_plan_retrieves_components_without_inventing_support_labels(self):
         result = self.assess(self.confirmed())

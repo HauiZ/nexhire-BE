@@ -166,8 +166,7 @@ async def get_ai2_demo_pool(
         data.update(freshness)
         if data['status'] == 'READY':
             settings = get_settings()
-            demo_order = (getattr(settings, 'ai2_demo_order_enabled', False)
-                          and settings.node_env in {'development', 'test'})
+            demo_order = bool(getattr(settings, 'ai2_demo_order_enabled', False))
             if demo_order:
                 # Explicit local inspection, never production quality approval.
                 data.update(evaluationMode='LOCAL_DEMO_ONLY', contentQualityValidated=False)

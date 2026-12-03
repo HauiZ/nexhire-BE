@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     @property
     def local_job_recommendations_enabled(self) -> bool:
-        return self.job_recommendations_enabled and self.node_env in {'development', 'test'}
+        return self.job_recommendations_enabled
 
     @property
     def database_url(self) -> str:
