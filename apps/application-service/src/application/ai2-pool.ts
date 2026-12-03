@@ -1,6 +1,42 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Ai2CurrentPlan } from './ai2-demo.types';
 
+export interface Ai2FeatureSummary {
+  evidenceCoveredCount: number;
+  requirementTotalCount: number;
+  meanSimilarityScore: number | null;
+  minSimilarityScore: number | null;
+  knownExperienceMonths: number | null;
+  timelineIncomplete: boolean;
+}
+
+function parseFeatureSummary(raw: unknown): Ai2FeatureSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const v = raw as Record<string, unknown>;
+  const isNumOrNull = (x: unknown): x is number | null =>
+    x === null || (typeof x === 'number' && Number.isFinite(x));
+  if (
+    typeof v.evidenceCoveredCount !== 'number' ||
+    !Number.isInteger(v.evidenceCoveredCount) ||
+    typeof v.requirementTotalCount !== 'number' ||
+    !Number.isInteger(v.requirementTotalCount) ||
+    !isNumOrNull(v.meanSimilarityScore) ||
+    !isNumOrNull(v.minSimilarityScore) ||
+    !isNumOrNull(v.knownExperienceMonths) ||
+    typeof v.timelineIncomplete !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return {
+    evidenceCoveredCount: v.evidenceCoveredCount,
+    requirementTotalCount: v.requirementTotalCount,
+    meanSimilarityScore: v.meanSimilarityScore,
+    minSimilarityScore: v.minSimilarityScore,
+    knownExperienceMonths: v.knownExperienceMonths,
+    timelineIncomplete: v.timelineIncomplete,
+  };
+}
+
 export interface PoolApplication {
   id: string;
   jobId: string;
@@ -221,12 +257,14 @@ export function validateAi2Pool(
       return fail();
     seen.add(app.id);
     previousRank = item.rankingPosition;
+    const featureSummary = parseFeatureSummary(item.featureSummary);
     return {
       applicationId: app.id,
       candidateId: app.candidateId,
       candidateCvId: app.candidateCvId,
       resultId: item.resultId,
       rankingPosition: item.rankingPosition,
+      ...(featureSummary ? { featureSummary } : {}),
     };
   });
   return {

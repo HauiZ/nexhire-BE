@@ -208,6 +208,27 @@ export class RecruiterApplicationController {
     return this.applicationService.requestCompanyApplicationMatch(user, id);
   }
 
+  @Post(':id/ai-summary')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Generate a grounded HR summary and interview questions from AI1 evidence',
+  })
+  @ApiErrorResponses({ statuses: [400, 401, 403, 404, 503] })
+  summarizeEvidence(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body?: { locale?: 'vi' | 'en' | 'ja'; forceRefresh?: boolean },
+  ) {
+    const locale =
+      body?.locale === 'en' || body?.locale === 'ja' || body?.locale === 'vi'
+        ? body.locale
+        : 'vi';
+    return this.applicationService.summarizeCompanyApplicationEvidence(user, id, {
+      locale,
+      forceRefresh: body?.forceRefresh === true,
+    });
+  }
+
   @Patch(':id/status')
   @HttpCode(200)
   @ApiOperation({ summary: 'Mark an application as offered or rejected' })
@@ -239,5 +260,18 @@ export class RecruiterJobApplicationRankingsController {
     @Param('jobId', ParseUUIDPipe) jobId: string,
   ) {
     return this.applicationService.getCompanyJobApplicationRankings(user, jobId);
+  }
+
+  @Post(':jobId/sync-matching')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Synchronize AI1 matching evidence for active applications on an owned job',
+  })
+  @ApiErrorResponses({ statuses: [400, 401, 403, 404, 503] })
+  syncJobMatching(
+    @CurrentUser() user: AuthUser,
+    @Param('jobId', ParseUUIDPipe) jobId: string,
+  ) {
+    return this.applicationService.syncCompanyJobMatching(user, jobId);
   }
 }

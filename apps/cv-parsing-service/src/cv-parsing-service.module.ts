@@ -12,6 +12,7 @@ import {
 } from '@nexhire/infra';
 import { InternalAuthGuard, RolesGuard } from '@nexhire/shared';
 import { CvParsingModule } from './cv-parsing/cv-parsing.module';
+import { AiAssistantModule } from './ai-assistant/ai-assistant.module';
 import { AiManagementModule } from './ai-management/ai-management.module';
 import { cvParsingServiceConfig } from './config/cv-parsing-service.config';
 import { validationSchema } from './config/env.validation';
@@ -35,6 +36,7 @@ import { TemplateDesignModule } from './template-design/template-design.module';
     EventBusModule,
     HealthModule,
     AiManagementModule,
+    AiAssistantModule,
     CvParsingModule,
     TemplateDesignModule,
   ],

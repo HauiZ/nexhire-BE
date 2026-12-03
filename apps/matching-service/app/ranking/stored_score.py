@@ -58,6 +58,8 @@ def score_stored_result(result, predictor, *, pool_reference_date=None):
                       jobSnapshotSha256=score.job_snapshot_sha256,
                       candidateSnapshotSha256=score.candidate_snapshot_sha256,
                       referenceDate=score.reference_date)
+        if score.feature_summary is not None:
+            output['featureSummary'] = score.feature_summary
         output.update(input_metadata)
         if pool_reference_date is not None:
             output.update(referenceDate=pool_reference_date, snapshotReferenceDate=reference,

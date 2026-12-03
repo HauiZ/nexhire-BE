@@ -1,4 +1,4 @@
-import { All, Controller, Get, Req, Res } from '@nestjs/common';
+import { All, Controller, Get, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { ProxyService } from './proxy.service';
@@ -60,6 +60,11 @@ export class ProxyController {
 
   @Get('recruiter/jobs/:jobId/application-rankings')
   recruiterJobApplicationRankings(@Req() req: Request, @Res() res: Response) {
+    return this.proxy.forward('applicationService', req, res);
+  }
+
+  @Post('recruiter/jobs/:jobId/sync-matching')
+  recruiterJobSyncMatching(@Req() req: Request, @Res() res: Response) {
     return this.proxy.forward('applicationService', req, res);
   }
 

@@ -103,6 +103,21 @@ export interface ApplicationMatchResultSnapshot {
   createdAt: string | null;
 }
 
+export interface HrEvidenceSummarySnapshot {
+  schemaVersion: 'hr-evidence-summary-v1';
+  resultId: string;
+  locale: 'vi' | 'en' | 'ja';
+  provider: string;
+  model: string;
+  generatedAt: string;
+  cached?: boolean;
+  summary: string;
+  strengths: Array<{ text: string; requirementIds: string[] }>;
+  gapsToVerify: Array<{ text: string; requirementIds: string[] }>;
+  interviewQuestions: Array<{ question: string; focus: string; requirementId: string | null }>;
+  groundingNote: string;
+}
+
 export type { CandidateMatchingSnapshot } from '@nexhire/shared';
 
 @Injectable()
@@ -334,9 +349,70 @@ export class ApplicationInternalClientService {
     }
   }
 
-  private async postToService<T>(serviceKey: string, path: string, body: unknown): Promise<T> {
+  async summarizeApplicationEvidence(
+    payload: {
+      applicationId: string;
+      candidateId: string;
+      candidateCvId: string | null;
+      resultId: string;
+      jobTitle: string;
+      candidateName?: string;
+      locale: 'vi' | 'en' | 'ja';
+      requirements: Array<{
+        requirementId: string;
+        text: string;
+        retrievalStatus: string;
+        evidence: Array<{
+          evidenceId: string;
+          source: string;
+          text: string;
+          score?: number | null;
+          reasonCodes?: string[];
+        }>;
+      }>;
+    },
+    forceRefresh = false,
+  ): Promise<HrEvidenceSummarySnapshot> {
+    const cacheKey = `ai:evidence-summary:${payload.applicationId}:${payload.resultId}:${payload.locale}`;
+    if (!forceRefresh) {
+      try {
+        const cached = await this.redis.get(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached) as HrEvidenceSummarySnapshot;
+          if (parsed?.schemaVersion === 'hr-evidence-summary-v1' && parsed.resultId === payload.resultId) {
+            return { ...parsed, cached: true };
+          }
+        }
+      } catch (error) {
+        this.logger.warn(`Redis AI summary cache read failed key=${cacheKey}: ${(error as Error).message}`);
+      }
+    }
+
+    const summary = await this.postToService<HrEvidenceSummarySnapshot>(
+      'cvParsingService',
+      '/api/v1/internal/ai-assistant/summarize-evidence',
+      payload,
+      45000,
+    );
+
+    try {
+      await this.redis.set(cacheKey, JSON.stringify(summary), 'EX', 86400);
+    } catch (error) {
+      this.logger.warn(`Redis AI summary cache write failed key=${cacheKey}: ${(error as Error).message}`);
+    }
+
+    return { ...summary, cached: false };
+  }
+
+  private async postToService<T>(
+    serviceKey: string,
+    path: string,
+    body: unknown,
+    timeoutOverride?: number,
+  ): Promise<T> {
     const baseUrl = this.configService.get<string>(`applicationService.services.${serviceKey}`);
-    const timeout = this.configService.get<number>('applicationService.http.timeoutMs', 5000);
+    const timeout =
+      timeoutOverride ?? this.configService.get<number>('applicationService.http.timeoutMs', 5000);
     const internalServiceToken = this.configService.get<string>(
       'applicationService.internalServiceToken',
     );

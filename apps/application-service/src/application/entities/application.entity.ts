@@ -118,6 +118,9 @@ export class Application {
   @Column({ name: 'auto_match_requested', type: 'boolean', default: false })
   autoMatchRequested: boolean;
 
+  @Column({ name: 'ai_summary_snapshot', type: 'jsonb', nullable: true })
+  aiSummarySnapshot?: object | null;
+
   @Column({ name: 'submitted_at', type: 'timestamptz' })
   submittedAt: Date;
 

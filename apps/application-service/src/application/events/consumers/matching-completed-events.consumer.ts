@@ -100,6 +100,9 @@ export class MatchingCompletedEventsConsumer implements OnModuleInit, OnModuleDe
         matchLevel: payload.matchLevel,
       });
       this.channel.ack(message);
+      if (typeof this.applicationService.precomputeEvidenceSummary === 'function') {
+        void this.applicationService.precomputeEvidenceSummary(payload.applicationId);
+      }
     } catch (error) {
       this.logger.error('Failed to process matching completed event', error as Error);
       await this.retryOrRequeue(message);

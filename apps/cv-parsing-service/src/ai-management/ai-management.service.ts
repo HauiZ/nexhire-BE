@@ -33,6 +33,7 @@ export interface RecordAiUsageInput {
   context: CvParseContext;
   provider: CvParseProvider;
   model: string;
+  operation?: string;
   status: 'SUCCEEDED' | 'FAILED';
   latencyMs?: number | null;
   tokens?: AiUsageTokens | null;
@@ -136,7 +137,7 @@ export class AiManagementService {
           context: input.context,
           provider: input.provider,
           model: input.model,
-          operation: 'CV_PARSE',
+          operation: input.operation ?? 'CV_PARSE',
           status: input.status,
           latencyMs: input.latencyMs ?? null,
           inputTokens: input.tokens?.inputTokens ?? null,
