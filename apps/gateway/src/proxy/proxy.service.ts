@@ -91,6 +91,21 @@ export class ProxyService {
       return 25_000;
     }
     if (
+      service === 'applicationService' &&
+      req.method === 'POST' &&
+      /^\/api\/v1\/recruiter\/jobs\/[^/]+\/sync-matching\/?$/.test(req.path)
+    ) {
+      return 25_000;
+    }
+    if (
+      service === 'applicationService' &&
+      req.method === 'POST' &&
+      /^\/api\/v1\/recruiter\/applications\/[^/]+\/ai-summary\/?$/.test(req.path)
+    ) {
+      // Evidence summary invokes the configured LLM provider via cv-parsing-service.
+      return 50_000;
+    }
+    if (
       service === 'candidateService' &&
       req.method === 'POST' &&
       /^\/api\/v1\/candidates\/me\/cvs\/[^/]+\/jobs\/[^/]+\/preparation$/.test(req.path)

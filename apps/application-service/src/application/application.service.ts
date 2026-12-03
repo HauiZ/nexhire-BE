@@ -493,6 +493,50 @@ export class ApplicationService {
     return this.rankCompanyJobApplications(companyId, jobId);
   }
 
+  async syncCompanyJobMatching(
+    user: AuthUser,
+    jobId: string,
+  ): Promise<{ triggeredApplicationIds: string[]; totalActive: number }> {
+    this.assertRecruiter(user);
+    const companyId = user.companyId!;
+    const job = await this.internalClient.getJobApplicationSnapshot(jobId);
+    if (job?.id !== jobId || job.companyId !== companyId) {
+      throw new NotFoundException({
+        code: ERROR_CODES.JOB.JOB_NOT_FOUND,
+        message: 'Job not found',
+      });
+    }
+
+    const applications = await this.applicationRepo.find({
+      where: {
+        jobId,
+        companyId,
+        status: In(this.activeStatuses),
+      },
+      order: { id: 'ASC' },
+      take: 51,
+    });
+    if (applications.length > 50) {
+      throw new BadRequestException(
+        'AI2 pool supports at most 50 active applications for this job',
+      );
+    }
+
+    const triggeredApplicationIds: string[] = [];
+    for (const app of applications) {
+      try {
+        await this.requestCompanyApplicationMatch(user, app.id);
+        triggeredApplicationIds.push(app.id);
+      } catch (error) {
+        this.logger.warn(
+          `Sync matching skipped for applicationId=${app.id}: ${(error as Error).message}`,
+        );
+      }
+    }
+
+    return { triggeredApplicationIds, totalActive: applications.length };
+  }
+
   private async rankCompanyJobApplications(companyId: string, jobId: string, anchorId?: string) {
     const applications = await this.applicationRepo.find({
       where: {
@@ -654,6 +698,156 @@ export class ApplicationService {
       );
     }
     return { ...review, baselineDiagnostics: null };
+  }
+
+  async summarizeCompanyApplicationEvidence(
+    user: AuthUser,
+    id: string,
+    options?: { locale?: 'vi' | 'en' | 'ja'; forceRefresh?: boolean },
+  ) {
+    const application = await this.findCompanyApplication(user, id);
+    const review = await this.getCompanyApplicationHrReview(user, id);
+    if (!review || !Array.isArray(review.requirements) || review.requirements.length === 0) {
+      throw new BadRequestException({
+        code: ERROR_CODES.COMMON.VALIDATION_FAILED,
+        message: 'AI1 matching evidence is not ready for summarization',
+      });
+    }
+
+    const locale = options?.locale ?? 'vi';
+    const forceRefresh = options?.forceRefresh === true;
+
+    if (!forceRefresh) {
+      const stored = this.readStoredEvidenceSummary(
+        application.aiSummarySnapshot,
+        review.resultId,
+        locale,
+      );
+      if (stored) {
+        return { ...stored, cached: true };
+      }
+    }
+
+    return this.generateAndPersistEvidenceSummary(application, review, locale, forceRefresh);
+  }
+
+  async precomputeEvidenceSummary(applicationId: string): Promise<void> {
+    try {
+      const application = await this.applicationRepo.findOne({ where: { id: applicationId } });
+      if (!application || !this.activeStatuses.includes(application.status)) {
+        return;
+      }
+      const review = await this.internalClient.getLatestApplicationHrReview(application.id);
+      if (!review || !Array.isArray(review.requirements) || review.requirements.length === 0) {
+        return;
+      }
+      if (this.readStoredEvidenceSummary(application.aiSummarySnapshot, review.resultId, 'vi')) {
+        return;
+      }
+      await this.generateAndPersistEvidenceSummary(application, review, 'vi', false);
+    } catch (error) {
+      this.logger.warn(
+        `Background AI evidence summary skipped applicationId=${applicationId}: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private readStoredEvidenceSummary(
+    snapshot: object | null | undefined,
+    resultId: string,
+    locale: 'vi' | 'en' | 'ja',
+  ): Record<string, unknown> | null {
+    if (!snapshot || typeof snapshot !== 'object') return null;
+    const record = snapshot as Record<string, unknown>;
+    if (
+      record.resultId === resultId &&
+      record.locales &&
+      typeof record.locales === 'object'
+    ) {
+      const entry = (record.locales as Record<string, unknown>)[locale];
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        (entry as Record<string, unknown>).schemaVersion === 'hr-evidence-summary-v1' &&
+        typeof (entry as Record<string, unknown>).summary === 'string'
+      ) {
+        return entry as Record<string, unknown>;
+      }
+      return null;
+    }
+    if (
+      record.schemaVersion === 'hr-evidence-summary-v1' &&
+      record.resultId === resultId &&
+      record.locale === locale &&
+      typeof record.summary === 'string'
+    ) {
+      return record;
+    }
+    return null;
+  }
+
+  private async generateAndPersistEvidenceSummary(
+    application: Application,
+    review: MatchHrReview,
+    locale: 'vi' | 'en' | 'ja',
+    forceRefresh: boolean,
+  ) {
+    const requirements = review.requirements.slice(0, 40).map((req) => ({
+      requirementId: req.requirementId,
+      text: req.text,
+      retrievalStatus: req.retrievalStatus ?? 'NO_EVIDENCE',
+      evidence: (req.evidence ?? [])
+        .filter((hit) => !(hit.reasonCodes ?? []).includes('LEXICAL_ABSENT_PENALTY'))
+        .slice(0, 3)
+        .map((hit) => ({
+          evidenceId: hit.evidenceId,
+          source: hit.source,
+          text: hit.text,
+          score: hit.similarityScore ?? null,
+          reasonCodes: hit.reasonCodes ?? [],
+        })),
+    }));
+
+    const summary = await this.internalClient.summarizeApplicationEvidence(
+      {
+        applicationId: application.id,
+        candidateId: application.candidateId,
+        candidateCvId: application.candidateCvId,
+        resultId: review.resultId,
+        jobTitle: application.jobTitle || 'Open Position',
+        candidateName: application.candidateFullName || undefined,
+        locale,
+        requirements,
+      },
+      forceRefresh,
+    );
+
+    try {
+      const existing = application.aiSummarySnapshot as Record<string, unknown> | null;
+      const existingLocales =
+        existing &&
+        existing.resultId === review.resultId &&
+        existing.locales &&
+        typeof existing.locales === 'object'
+          ? { ...(existing.locales as Record<string, unknown>) }
+          : {};
+      existingLocales[locale] = summary;
+      const nextSnapshot = {
+        resultId: review.resultId,
+        locales: existingLocales,
+      };
+      await this.applicationRepo.update(
+        { id: application.id },
+        { aiSummarySnapshot: nextSnapshot as never },
+      );
+      application.aiSummarySnapshot = nextSnapshot;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to persist ai_summary_snapshot applicationId=${application.id}: ${(error as Error).message}`,
+      );
+    }
+
+    return summary;
   }
 
   async handleCvParsedForMatching(payload: {

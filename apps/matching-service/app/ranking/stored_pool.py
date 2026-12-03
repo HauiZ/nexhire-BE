@@ -55,9 +55,12 @@ def rank_stored_pool(scores, current_job):
         if previous is None or score['score'] != previous:
             rank = position
         previous = score['score']
-        items.append(dict(applicationId=score['applicationId'], candidateId=score['candidateId'],
-                          candidateCvId=score['candidateCvId'], resultId=score['resultId'],
-                          rankingPosition=rank))
+        entry = dict(applicationId=score['applicationId'], candidateId=score['candidateId'],
+                     candidateCvId=score['candidateCvId'], resultId=score['resultId'],
+                     rankingPosition=rank)
+        if isinstance(score.get('featureSummary'), dict):
+            entry['featureSummary'] = score['featureSummary']
+        items.append(entry)
     return dict(common, status='READY', comparedCount=len(scores), items=items,
                 jobId=job_id, jobSnapshotSha256=digest, referenceDate=reference,
                 modelVersion=model, tiePolicy='EQUAL_SCORE_SHARED_RANK', **metadata)

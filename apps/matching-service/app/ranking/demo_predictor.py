@@ -33,6 +33,7 @@ class DemoScore:
     feature_extractor: str = EXTRACTOR_VERSION
     experimental: bool = True
     attribution_status: str = 'UNAVAILABLE'
+    feature_summary: dict | None = None
 
 
 class DemoPredictor:
@@ -81,8 +82,22 @@ class DemoPredictor:
         value = float(self._model.predict(np.array([vector]))[0])
         if not math.isfinite(value):
             raise ValueError('nonfinite AI2 score')
+        # mean_top1 and min_top1 are shifted cosine (cosine + 1) / 2 in [0, 1]; scale to 0..100
+        mean_sim = round(features.values[0] * 100.0, 1) if features.values[0] is not None else None
+        min_sim = round(features.values[1] * 100.0, 1) if features.values[1] is not None else None
+        known_months = int(round(features.values[3])) if features.values[3] is not None else None
+        timeline_incomplete = bool(features.values[4]) if features.values[4] is not None else True
+        feature_summary = {
+            'evidenceCoveredCount': int(features.semantic_observed_count),
+            'requirementTotalCount': int(features.semantic_expected_count),
+            'meanSimilarityScore': mean_sim,
+            'minSimilarityScore': min_sim,
+            'knownExperienceMonths': known_months,
+            'timelineIncomplete': timeline_incomplete,
+        }
         return DemoScore(candidate.candidateId, candidate.candidateCvId, value,
-            features.job_snapshot_sha256, features.candidate_snapshot_sha256, reference_date)
+            features.job_snapshot_sha256, features.candidate_snapshot_sha256, reference_date,
+            feature_summary=feature_summary)
 
 
 def order_demo_pool(scores):
