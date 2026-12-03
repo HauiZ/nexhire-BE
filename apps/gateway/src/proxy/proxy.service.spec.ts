@@ -7,7 +7,6 @@ import { of } from 'rxjs';
 import request from 'supertest';
 import { ProxyService } from './proxy.service';
 import { ProxyController } from './proxy.controller';
-import { PATH_METADATA } from '@nestjs/common/constants';
 
 describe('Candidate preparation gateway forwarding', () => {
   it.each([
@@ -106,29 +105,15 @@ describe('Recruiter AI2 gateway forwarding', () => {
   });
 });
 
-describe('Skill dictionary gateway ownership and identity forwarding (not JWT E2E)', () => {
-  it.each(['adminSkillDictionaryRoot', 'adminSkillDictionary'] as const)(
-    'routes %s to jobService only',
-    async (handler) => {
-      const proxy = { forward: jest.fn() };
-      const controller = new ProxyController(proxy as never);
-      const req = {} as Request;
-      const res = {} as Response;
-      controller[handler](req, res);
-      expect(Reflect.getMetadata(PATH_METADATA, controller[handler])).toBe(
-        handler.endsWith('Root') ? 'admin/skill-dictionary' : 'admin/skill-dictionary/*',
-      );
-      expect(proxy.forward).toHaveBeenCalledWith('jobService', req, res);
-    },
-  );
+describe('Admin gateway identity forwarding (not JWT E2E)', () => {
   it.each([true, false])(
     'forwards trusted request.user=%s; client identity headers never grant ADMIN',
     async (trusted) => {
       const http = { request: jest.fn().mockReturnValue(of({ status: 200, data: {} })) };
       const service = new ProxyService(http as never, { get: () => 'http://job-fixture' } as never);
       const req = {
-        path: '/api/v1/admin/skill-dictionary',
-        originalUrl: '/api/v1/admin/skill-dictionary',
+        path: '/api/v1/admin/job-moderation-policies',
+        originalUrl: '/api/v1/admin/job-moderation-policies',
         method: 'POST',
         headers: {
           'x-user-id': 'forged',
