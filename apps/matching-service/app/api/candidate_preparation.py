@@ -82,7 +82,7 @@ def prepare(runtime, dto):
 @router.post('', dependencies=[Depends(require_internal_service)])
 async def candidate_preparation(dto: PreparationRequest):
     settings = get_settings()
-    if settings.ai1_backend != 'local_m1' or settings.node_env not in {'development', 'test'}:
+    if settings.ai1_backend != 'local_m1':
         raise HTTPException(status_code=503, detail='Preparation AI unavailable')
     try:
         def run():

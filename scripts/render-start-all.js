@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 
 const NEST_SERVICES = [
   ['job-service', 'JOB_SERVICE_PORT', 3004, 'dist/apps/job-service/main.js'],
@@ -50,6 +52,43 @@ function defaultEnv() {
       process.env[key] = `http://127.0.0.1:${process.env[portKey] || fallbackPort}`;
     }
   }
+
+  for (const modelKey of ['MATCHING_AI1_MANIFEST_PATH', 'MATCHING_AI2_DEMO_ARTIFACT_PATH']) {
+    const raw = process.env[modelKey];
+    if (raw && !path.isAbsolute(raw)) {
+      process.env[modelKey] = path.resolve(process.cwd(), raw);
+    }
+  }
+}
+
+function downloadModelsIfNeeded() {
+  const repoId = (process.env.HF_MODEL_REPO_ID || '').trim();
+  if (!repoId) {
+    return;
+  }
+
+  const targetDir = path.resolve(process.cwd(), process.env.HF_MODEL_LOCAL_DIR || 'trainning');
+  const expectedFile = process.env.MATCHING_AI1_MANIFEST_PATH || '';
+  if (expectedFile && fs.existsSync(expectedFile)) {
+    console.log(`------------ models ready at ${targetDir} ------------`);
+    return;
+  }
+
+  console.log(`------------ downloading AI models from ${repoId} ------------`);
+  run('downloading HF models', 'python', [
+    '-c',
+    [
+      'import os',
+      'from huggingface_hub import snapshot_download',
+      'snapshot_download(',
+      '    repo_id=os.environ["HF_MODEL_REPO_ID"].strip(),',
+      '    local_dir=os.environ["HF_MODEL_TARGET_DIR"],',
+      '    token=os.environ.get("HF_TOKEN") or None,',
+      ')',
+    ].join('\n'),
+  ], {
+    env: { ...process.env, HF_MODEL_TARGET_DIR: targetDir },
+  });
 }
 
 function run(label, command, args, options = {}) {
@@ -207,6 +246,7 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 defaultEnv();
+downloadModelsIfNeeded();
 migrate();
 seed();
 startServices();

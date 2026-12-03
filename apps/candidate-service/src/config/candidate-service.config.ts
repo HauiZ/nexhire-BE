@@ -17,8 +17,7 @@ export const candidateServiceConfig = registerAs('candidateService', () => ({
   },
   recommendations: {
     semanticEnabled:
-      process.env.CANDIDATE_JOB_RECOMMENDATIONS_SEMANTIC_ENABLED === 'true' &&
-      ['development', 'test'].includes(process.env.NODE_ENV ?? 'development'),
+      process.env.CANDIDATE_JOB_RECOMMENDATIONS_SEMANTIC_ENABLED === 'true',
   },
   cvCleanup: {
     sweepIntervalMs: parseInt(process.env.CV_DOCUMENT_CLEANUP_SWEEP_INTERVAL_MS ?? '3600000', 10),
