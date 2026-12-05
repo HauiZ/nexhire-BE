@@ -107,8 +107,11 @@ export class CvService {
     requestedByUserId: string,
     force = false,
     applyToProfile = false,
+    forSubmittedApplication = false,
   ): Promise<CandidateCvResponseDto> {
-    const cv = await this.findActiveCv(candidateId, candidateCvId);
+    const cv = forSubmittedApplication
+      ? await this.findSubmittedCv(candidateId, candidateCvId)
+      : await this.findActiveCv(candidateId, candidateCvId);
 
     if (!force && !applyToProfile && cv.parseStatus === CandidateCvParseStatus.PARSED) {
       return this.mapCv(cv);
@@ -121,8 +124,27 @@ export class CvService {
     return this.startParse(
       { id: requestedByUserId, role: UserRole.CANDIDATE } as AuthUser,
       cv,
-      applyToProfile ? 'PROFILE_UPDATE' : 'MATCHING_APPLICATION',
+      applyToProfile && !cv.deletedAt ? 'PROFILE_UPDATE' : 'MATCHING_APPLICATION',
+      forSubmittedApplication,
     );
+  }
+
+  private async findSubmittedCv(candidateId: string, id: string): Promise<CandidateCv> {
+    const cv = await this.cvRepo.findOne({
+      where: { id, candidateId, documentDeletedAt: IsNull() },
+    });
+    if (cv && !cv.deletedAt) return cv;
+    if (cv) {
+      const retention = await this.applicationClientService.getCvDocumentRetention(
+        cv.documentId,
+        new Date(),
+      );
+      if (retention.activeApplicationCount > 0) return cv;
+    }
+    throw new NotFoundException({
+      code: ERROR_CODES.APPLICATION.CV_NOT_FOUND,
+      message: 'Submitted CV is no longer available for parsing',
+    });
   }
 
   private async findActiveCv(candidateId: string, id: string): Promise<CandidateCv> {
@@ -142,12 +164,13 @@ export class CvService {
     user: AuthUser,
     cv: CandidateCv,
     context: 'PROFILE_UPDATE' | 'MATCHING_APPLICATION',
+    forSubmittedApplication = false,
   ): Promise<CandidateCvResponseDto> {
     const result = await this.cvRepo.update(
       {
         id: cv.id,
         candidateId: cv.candidateId,
-        deletedAt: IsNull(),
+        ...(!forSubmittedApplication ? { deletedAt: IsNull() } : {}),
         documentDeletedAt: IsNull(),
         parseStatus: cv.parseStatus,
       },
@@ -157,7 +180,10 @@ export class CvService {
       },
     );
     if (result.affected === 0) {
-      return this.mapCv(await this.findActiveCv(cv.candidateId, cv.id));
+      const latest = forSubmittedApplication
+        ? await this.findSubmittedCv(cv.candidateId, cv.id)
+        : await this.findActiveCv(cv.candidateId, cv.id);
+      return this.mapCv(latest);
     }
 
     return this.triggerParse(

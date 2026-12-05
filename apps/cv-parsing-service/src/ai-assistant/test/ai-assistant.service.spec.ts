@@ -94,6 +94,8 @@ describe('AiAssistantService', () => {
       expect.objectContaining({
         operation: 'EVIDENCE_SUMMARY',
         status: 'SUCCEEDED',
+        parseRequestId: null,
+        metadata: expect.objectContaining({ matchingResultId: baseInput.resultId }),
         tokens: { inputTokens: 420, outputTokens: 180, totalTokens: 600 },
       }),
     );
@@ -121,7 +123,12 @@ describe('AiAssistantService', () => {
       ServiceUnavailableException,
     );
     expect(aiManagementService.recordUsage).toHaveBeenCalledWith(
-      expect.objectContaining({ operation: 'EVIDENCE_SUMMARY', status: 'FAILED' }),
+      expect.objectContaining({
+        operation: 'EVIDENCE_SUMMARY',
+        status: 'FAILED',
+        parseRequestId: null,
+        metadata: expect.objectContaining({ matchingResultId: baseInput.resultId }),
+      }),
     );
   });
 });

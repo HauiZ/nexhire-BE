@@ -8,12 +8,14 @@ import { ApplicationService } from '../../application.service';
 
 interface CvParsedPayload {
   candidateCvId: string;
+  documentId?: string;
   context?: string;
   normalizedPayload: ParsedResume;
 }
 
 interface CvParseFailedPayload {
   candidateCvId: string;
+  documentId?: string;
   context?: string;
   errorMessage?: string;
 }

@@ -119,7 +119,7 @@ export class AiAssistantService {
       const normalized = this.normalizeOutput(raw, validRequirementIds, locale);
 
       await this.aiManagementService.recordUsage({
-        parseRequestId: dto.resultId,
+        parseRequestId: null,
         candidateId: dto.candidateId,
         candidateCvId: dto.candidateCvId ?? null,
         context: CvParseContext.MATCHING_APPLICATION,
@@ -131,6 +131,7 @@ export class AiAssistantService {
         tokens,
         metadata: {
           applicationId: dto.applicationId,
+          matchingResultId: dto.resultId,
           requirementCount: dto.requirements.length,
           locale,
         },
@@ -148,7 +149,7 @@ export class AiAssistantService {
       };
     } catch (error) {
       await this.aiManagementService.recordUsage({
-        parseRequestId: dto.resultId,
+        parseRequestId: null,
         candidateId: dto.candidateId,
         candidateCvId: dto.candidateCvId ?? null,
         context: CvParseContext.MATCHING_APPLICATION,
@@ -159,7 +160,7 @@ export class AiAssistantService {
         latencyMs: Date.now() - startedAt,
         errorCode: ERROR_CODES.AI.SERVICE_UNAVAILABLE,
         errorMessage: error instanceof Error ? error.message.slice(0, 300) : 'Unknown error',
-        metadata: { applicationId: dto.applicationId, locale },
+        metadata: { applicationId: dto.applicationId, matchingResultId: dto.resultId, locale },
       });
 
       if (error instanceof ServiceUnavailableException) {

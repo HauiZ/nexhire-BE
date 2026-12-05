@@ -6,8 +6,8 @@ export class AiUsageLogResponseDto {
   @ApiProperty()
   id: string;
 
-  @ApiProperty()
-  parseRequestId: string;
+  @ApiProperty({ type: String, nullable: true })
+  parseRequestId: string | null;
 
   @ApiProperty()
   candidateId: string;

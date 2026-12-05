@@ -15,8 +15,8 @@ export class AiUsageLog {
   })
   id: string;
 
-  @Column({ name: 'parse_request_id', type: 'uuid' })
-  parseRequestId: string;
+  @Column({ name: 'parse_request_id', type: 'uuid', nullable: true })
+  parseRequestId: string | null;
 
   @Column({ name: 'candidate_id', type: 'uuid' })
   candidateId: string;

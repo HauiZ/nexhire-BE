@@ -1205,7 +1205,12 @@ describe('CandidateService', () => {
     const result = await service.getApplicationSnapshot('user-1', 'cv-1');
 
     expect(cvRepo.findOne).toHaveBeenCalledWith({
-      where: { id: 'cv-1', candidateId: 'candidate-1', deletedAt: expect.any(Object) },
+      where: {
+        id: 'cv-1',
+        candidateId: 'candidate-1',
+        deletedAt: expect.any(Object),
+        documentDeletedAt: expect.any(Object),
+      },
     });
     expect(result).toEqual(
       expect.objectContaining({
@@ -1228,6 +1233,25 @@ describe('CandidateService', () => {
       response: expect.objectContaining({
         code: ERROR_CODES.APPLICATION.CV_NOT_FOUND,
       }),
+    });
+  });
+
+  it('lets matching read the submitted CV while requiring the underlying document', async () => {
+    profileRepo.findOne.mockResolvedValue(createProfile());
+    cvRepo.findOne.mockResolvedValue({
+      id: 'cv-1',
+      candidateId: 'candidate-1',
+      documentId: 'document-1',
+      parseStatus: 'PARSED',
+      deletedAt: new Date(),
+    } as CandidateCv);
+
+    await expect(service.getApplicationSnapshot('user-1', 'cv-1', true)).resolves.toMatchObject({
+      candidateCvId: 'cv-1',
+      cvDocumentId: 'document-1',
+    });
+    expect(cvRepo.findOne).toHaveBeenCalledWith({
+      where: { id: 'cv-1', candidateId: 'candidate-1', documentDeletedAt: expect.any(Object) },
     });
   });
 });

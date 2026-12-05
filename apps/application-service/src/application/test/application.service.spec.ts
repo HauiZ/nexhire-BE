@@ -826,6 +826,19 @@ describe('ApplicationService', () => {
     expect(internalClient.createApplicationMatchRequest).not.toHaveBeenCalled();
   });
 
+  it('rejects a saved parse result for a different document before enqueueing AI1', async () => {
+    repo.findOne.mockResolvedValue({ ...application, cvParseStatus: 'PARSED' });
+    internalClient.getLatestCvParseResult.mockResolvedValueOnce({
+      candidateId: application.candidateId,
+      candidateCvId: application.candidateCvId,
+      documentId: 'different-document',
+    });
+
+    await expect(service.requestCompanyApplicationMatch(recruiterUser, application.id))
+      .rejects.toMatchObject({ status: 409 });
+    expect(internalClient.createApplicationMatchRequest).not.toHaveBeenCalled();
+  });
+
   it('forces CV parsing when application says parsed but parsed result is missing', async () => {
     repo.findOne.mockResolvedValue({ ...application, cvParseStatus: 'PARSED' });
     internalClient.getLatestCvParseResult.mockRejectedValueOnce(

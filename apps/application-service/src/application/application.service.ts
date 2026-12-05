@@ -528,8 +528,12 @@ export class ApplicationService {
         await this.requestCompanyApplicationMatch(user, app.id);
         triggeredApplicationIds.push(app.id);
       } catch (error) {
+        const response = error instanceof HttpException ? error.getResponse() : undefined;
+        const upstream = response && typeof response === 'object'
+          ? this.unwrapErrorBody(response as Record<string, unknown>)
+          : undefined;
         this.logger.warn(
-          `Sync matching skipped for applicationId=${app.id}: ${(error as Error).message}`,
+          `Sync matching skipped for applicationId=${app.id}: ${error instanceof HttpException ? `HTTP ${error.getStatus()} ` : ''}${upstream?.code ?? (error as Error).message}`,
         );
       }
     }
@@ -852,11 +856,13 @@ export class ApplicationService {
 
   async handleCvParsedForMatching(payload: {
     candidateCvId: string;
+    documentId?: string;
     normalizedPayload: ParsedResume;
   }): Promise<void> {
     const applications = await this.applicationRepo.find({
       where: {
         candidateCvId: payload.candidateCvId,
+        ...(payload.documentId ? { cvDocumentId: payload.documentId } : {}),
         status: In(this.activeStatuses),
         autoMatchRequested: true,
       },
@@ -879,11 +885,13 @@ export class ApplicationService {
 
   async handleCvParseFailedForMatching(payload: {
     candidateCvId: string;
+    documentId?: string;
     errorMessage?: string;
   }): Promise<void> {
     const applications = await this.applicationRepo.find({
       where: {
         candidateCvId: payload.candidateCvId,
+        ...(payload.documentId ? { cvDocumentId: payload.documentId } : {}),
         status: In(this.activeStatuses),
         cvParseStatus: 'PARSING',
         autoMatchRequested: true,
@@ -1170,6 +1178,13 @@ export class ApplicationService {
         const parsedResult = await this.internalClient.getLatestCvParseResult(
           application.candidateCvId,
         );
+        if (
+          parsedResult.candidateId !== application.candidateId ||
+          parsedResult.candidateCvId !== application.candidateCvId ||
+          parsedResult.documentId !== application.cvDocumentId
+        ) {
+          throw new ConflictException('Parsed CV result does not match the document on the application');
+        }
         return this.createMatchRequestForApplication(
           application,
           requestedByUserId,

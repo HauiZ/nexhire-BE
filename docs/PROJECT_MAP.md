@@ -138,6 +138,8 @@ sequenceDiagram
 
 ### 3.2 Upload → Parse → Match
 
+Ứng viên có thể xóa mềm CV khỏi thư viện. Đơn hiện có giữ tệp đã nộp theo chính sách lưu giữ. Matching đọc lại CV đã xóa mềm cho đơn còn hiệu lực nếu tài liệu vẫn được giữ, và AI2 đối chiếu kết quả parse với đúng ứng viên, CV và tài liệu gắn với đơn. Nguồn `apps/candidate-service/src/cv/cv.service.ts`, `apps/candidate-service/src/candidate/candidate-internal.controller.ts`, `apps/matching-service/app/matching/service.py`.
+
 **[ĐÃ XÁC NHẬN TRONG CODE]** Upload tạo CV `NOT_PARSED`. Parse profile, parse phục vụ gợi ý, hoặc Application yêu cầu parse sẽ chuyển CV sang `PARSING` rồi publish `cv.uploaded`. Context `PROFILE_UPDATE` có thể áp dữ liệu parse vào hồ sơ, `MATCHING_APPLICATION` phục vụ matching, còn template-fill có đường gọi riêng. Application dùng lại latest normalized result nếu CV đã parse. Nếu bản kết quả bị thiếu, nó yêu cầu force reparse. Khi đang parse, trạng thái API là `WAITING_FOR_CV_PARSE`; consumer xử lý `cv.parsed` cho các đơn active có `autoMatchRequested` và xử lý `cv.parse-failed` cho đơn đang chờ. `parse=true` lúc nộp đơn truyền ý định áp kết quả vào profile trên nhánh cần parse. Nguồn `apps/candidate-service/src/cv/cv.service.ts`, `apps/candidate-service/src/candidate/events/consumers/cv-parse-events.consumer.ts`, `apps/cv-parsing-service/src/cv-parsing/cv-parsing.service.ts`, `apps/application-service/src/application/application.service.ts`, `apps/application-service/src/application/events/consumers/cv-parsed-events.consumer.ts`.
 
 ```mermaid

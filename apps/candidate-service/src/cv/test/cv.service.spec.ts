@@ -259,6 +259,31 @@ describe('CvService', () => {
     expect(result.parseStatus).toBe(CandidateCvParseStatus.PARSING);
   });
 
+  it.each([1, 0])('retries a removed CV only when its document has %i active applications', async (activeCount) => {
+    cvRepo.findOne.mockResolvedValueOnce({
+      id: 'cv-1',
+      candidateId: 'candidate-1',
+      documentId: 'document-1',
+      parseStatus: CandidateCvParseStatus.FAILED,
+      deletedAt: new Date(),
+    } as CandidateCv);
+    applicationClientService.getCvDocumentRetention.mockResolvedValue({
+      activeApplicationCount: activeCount,
+    });
+
+    const attempt = service.requestParseForMatching('candidate-1', 'cv-1', 'user-1', false, true, true);
+    if (activeCount === 0) {
+      await expect(attempt).rejects.toMatchObject({ status: 404 });
+      expect(cvEventPublisher.publishCvUploaded).not.toHaveBeenCalled();
+      return;
+    }
+
+    await expect(attempt).resolves.toMatchObject({ parseStatus: CandidateCvParseStatus.PARSING });
+    expect(cvEventPublisher.publishCvUploaded).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: 'document-1', context: 'MATCHING_APPLICATION' }),
+    );
+  });
+
   it('allows internal profile-applying parse even when the CV is already marked parsed', async () => {
     cvRepo.findOne.mockResolvedValueOnce({
       id: 'cv-1',

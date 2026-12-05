@@ -146,6 +146,7 @@ export class CvInternalController {
       dto.requestedByUserId,
       dto.force,
       dto.applyToProfile,
+      true,
     );
   }
 }

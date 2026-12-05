@@ -397,6 +397,9 @@ Notes:
 
 Summary: List individual AI usage rows for admin audit/debug tables.
 
+For `EVIDENCE_SUMMARY`, `parseRequestId` is null and `metadata.matchingResultId`
+identifies the matching result. CV parse usage still references a parse request.
+
 Query:
 
 | Field           | Type | Required | Note                                |

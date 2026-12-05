@@ -27,7 +27,7 @@ export interface AiUsageTokens {
 }
 
 export interface RecordAiUsageInput {
-  parseRequestId: string;
+  parseRequestId: string | null;
   candidateId: string;
   candidateCvId: string | null;
   context: CvParseContext;

@@ -253,7 +253,7 @@ export class CandidateService {
     _errorMessage?: string,
   ): Promise<CandidateCvResponseDto> {
     const cv = await this.cvRepo.findOne({
-      where: { id: candidateCvId, candidateId, deletedAt: IsNull() },
+      where: { id: candidateCvId, candidateId, documentDeletedAt: IsNull() },
     });
     if (!cv) {
       throw new BadRequestException({
@@ -275,7 +275,7 @@ export class CandidateService {
 
   async markCvParsed(candidateId: string, candidateCvId: string): Promise<CandidateCvResponseDto> {
     const cv = await this.cvRepo.findOne({
-      where: { id: candidateCvId, candidateId, deletedAt: IsNull() },
+      where: { id: candidateCvId, candidateId, documentDeletedAt: IsNull() },
     });
     if (!cv) {
       throw new BadRequestException({
@@ -322,10 +322,16 @@ export class CandidateService {
   async getApplicationSnapshot(
     userId: string,
     candidateCvId: string,
+    forSubmittedApplication = false,
   ): Promise<CandidateApplicationSnapshotDto> {
     const profile = await this.ensureProfile(userId);
     const cv = await this.cvRepo.findOne({
-      where: { id: candidateCvId, candidateId: profile.id, deletedAt: IsNull() },
+      where: {
+        id: candidateCvId,
+        candidateId: profile.id,
+        documentDeletedAt: IsNull(),
+        ...(!forSubmittedApplication ? { deletedAt: IsNull() } : {}),
+      },
     });
     if (!cv) {
       throw new BadRequestException({

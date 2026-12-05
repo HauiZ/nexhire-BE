@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Param,
   ParseUUIDPipe,
@@ -11,7 +12,12 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { ApiErrorResponses, ApiSuccessResponse, InternalServiceTokenGuard } from '@nexhire/shared';
+import {
+  ApiErrorResponses,
+  ApiSuccessResponse,
+  HEADERS,
+  InternalServiceTokenGuard,
+} from '@nexhire/shared';
 
 import { CandidateService } from './candidate.service';
 import { ApplyParsedResumeDto } from './dto/apply-parsed-resume.dto';
@@ -65,8 +71,14 @@ export class CandidateInternalController {
   getApplicationSnapshot(
     @Param('userId', ParseUUIDPipe) userId: string,
     @Param('candidateCvId', ParseUUIDPipe) candidateCvId: string,
+    @Headers(HEADERS.USER_ID) caller?: string,
   ): Promise<CandidateApplicationSnapshotDto> {
-    return this.candidateService.getApplicationSnapshot(userId, candidateCvId);
+    // Matching revalidates a CV already bound to an application, even after library removal.
+    return this.candidateService.getApplicationSnapshot(
+      userId,
+      candidateCvId,
+      caller === 'matching-service',
+    );
   }
 
   @Get(':candidateId/matching-snapshot')

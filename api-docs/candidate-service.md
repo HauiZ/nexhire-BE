@@ -564,6 +564,7 @@ Notes:
 - Deleted CVs are hidden from `GET /api/v1/candidates/me` aggregate response.
 - Deleted CVs cannot be used for a new application snapshot.
 - Existing applications keep their CV snapshot/history unchanged.
+- For an active application, internal matching can retry parsing its retained document after the candidate removes the CV from their library. This retry only updates the parse state and does not apply the CV to the candidate profile.
 - If the deleted CV was default, candidate-service promotes the newest remaining active CV to default.
 - Physical document cleanup is asynchronous and only starts from soft-deleted CVs.
 - Default cleanup waits `CV_DOCUMENT_CLEANUP_DELETED_GRACE_DAYS=30` after candidate deletion.
