@@ -218,6 +218,7 @@ Success behavior:
 - If `auth_identities(provider=GOOGLE, providerUserId=google.sub)` exists: login the linked user.
 - Else if a user with the same email exists: link Google identity to that user, then login.
 - Else create a new active user with requested role, `emailVerified=true`, no password credential, then login.
+- When Google provides a display name, Auth saves it for a new user or fills an empty name on an existing account. A name already saved on the account takes precedence.
 - Existing users must already have the requested role. Google login does not auto-upgrade a `CANDIDATE` account into `RECRUITER`.
 - Recruiter response includes `companyId` after company-service has emitted recruiter-company link events, same as password login.
 

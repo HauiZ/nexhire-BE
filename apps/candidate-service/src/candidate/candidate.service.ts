@@ -73,7 +73,20 @@ export class CandidateService {
 
   async getMe(userId: string): Promise<CandidateProfileResponseDto> {
     const profile = await this.ensureProfile(userId);
-    return this.buildAggregate(profile);
+    const contact = await this.resolveProfileContact(profile);
+    if (!this.nullableString(profile.fullName) && contact.fullName) {
+      const result = await this.profileRepo.update(
+        { id: profile.id, fullName: profile.fullName ?? IsNull() },
+        { fullName: contact.fullName },
+      );
+      if (result.affected === 0) {
+        const current = await this.profileRepo.findOneOrFail({ where: { id: profile.id } });
+        return this.buildAggregate(current);
+      }
+      profile.fullName = contact.fullName;
+      await this.publishProfileSnapshotChanged(profile, contact);
+    }
+    return this.buildAggregate(profile, contact.email);
   }
 
   async updateMe(
@@ -340,11 +353,12 @@ export class CandidateService {
       });
     }
 
+    const contact = await this.resolveProfileContact(profile);
     return {
       candidateId: profile.id,
       candidateUserId: profile.userId,
-      fullName: profile.fullName,
-      email: await this.resolveContactEmail(profile),
+      fullName: contact.fullName,
+      email: contact.email,
       phone: profile.phone,
       avatarDocumentId: profile.avatarDocumentId,
       candidateCvId: cv.id,
@@ -474,7 +488,10 @@ export class CandidateService {
     );
   }
 
-  private async buildAggregate(profile: CandidateProfile): Promise<CandidateProfileResponseDto> {
+  private async buildAggregate(
+    profile: CandidateProfile,
+    resolvedEmail?: string | null,
+  ): Promise<CandidateProfileResponseDto> {
     const [skills, experiences, educations, certifications, projects, cvs] = await Promise.all([
       this.skillRepo.find({
         where: { candidateId: profile.id },
@@ -503,7 +520,9 @@ export class CandidateService {
     ]);
     const cvResponses = cvs.map((cv) => this.mapCv(cv));
     const [contactEmail, avatarUrl] = await Promise.all([
-      this.resolveContactEmail(profile),
+      resolvedEmail === undefined
+        ? this.resolveProfileContact(profile).then((contact) => contact.email)
+        : resolvedEmail,
       this.resolveAvatarUrl(profile.avatarDocumentId),
     ]);
 
@@ -901,11 +920,19 @@ export class CandidateService {
     return trimmed.length > 0 ? trimmed : null;
   }
 
-  private async resolveContactEmail(profile: CandidateProfile): Promise<string | null> {
-    if (profile.contactEmail?.trim()) {
-      return profile.contactEmail;
-    }
-    return this.authClientService.getUserEmail(profile.userId);
+  private async resolveProfileContact(
+    profile: CandidateProfile,
+  ): Promise<{ fullName: string | null; email: string | null }> {
+    const fullName = this.nullableString(profile.fullName);
+    const email = this.nullableString(profile.contactEmail);
+    const account = !fullName || !email
+      ? await this.authClientService.getUserContact(profile.userId)
+      : null;
+
+    return {
+      fullName: fullName ?? this.nullableString(account?.fullName),
+      email: email ?? this.nullableString(account?.email),
+    };
   }
 
   private async resolveAvatarUrl(avatarDocumentId: string | null): Promise<string | null> {
@@ -921,12 +948,16 @@ export class CandidateService {
     }
   }
 
-  private async publishProfileSnapshotChanged(profile: CandidateProfile): Promise<void> {
+  private async publishProfileSnapshotChanged(
+    profile: CandidateProfile,
+    resolvedContact?: { fullName: string | null; email: string | null },
+  ): Promise<void> {
+    const contact = resolvedContact ?? (await this.resolveProfileContact(profile));
     await this.candidateEventPublisher.publishProfileSnapshotChanged({
       candidateId: profile.id,
       candidateUserId: profile.userId,
-      fullName: profile.fullName,
-      email: await this.resolveContactEmail(profile),
+      fullName: contact.fullName,
+      email: contact.email,
       phone: profile.phone,
       avatarDocumentId: profile.avatarDocumentId,
       language: profile.language,

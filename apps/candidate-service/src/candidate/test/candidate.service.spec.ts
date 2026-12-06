@@ -476,7 +476,7 @@ describe('CandidateService', () => {
   let projectRepo: MockRepo;
   let cvRepo: MockRepo;
   let documentClientService: { createDownloadUrl: jest.Mock; uploadCandidateDocument: jest.Mock };
-  let authClientService: { getUserEmail: jest.Mock };
+  let authClientService: { getUserContact: jest.Mock };
   let candidateEventPublisher: { publishProfileSnapshotChanged: jest.Mock };
 
   beforeEach(() => {
@@ -495,7 +495,7 @@ describe('CandidateService', () => {
       uploadCandidateDocument: jest.fn(),
     };
     authClientService = {
-      getUserEmail: jest.fn().mockResolvedValue(null),
+      getUserContact: jest.fn().mockResolvedValue(null),
     };
     candidateEventPublisher = {
       publishProfileSnapshotChanged: jest.fn().mockResolvedValue(undefined),
@@ -529,7 +529,7 @@ describe('CandidateService', () => {
     });
     expect(profileRepo.save).not.toHaveBeenCalled();
     expect(cvRepo.update).not.toHaveBeenCalled();
-    expect(authClientService.getUserEmail).not.toHaveBeenCalled();
+    expect(authClientService.getUserContact).not.toHaveBeenCalled();
   });
 
   it('rejects missing ownership and non-parsed CVs without writes', async () => {
@@ -646,14 +646,35 @@ describe('CandidateService', () => {
 
   it('falls back to login email when profile contact email is empty', async () => {
     profileRepo.findOne.mockResolvedValue(createProfile({ contactEmail: null }));
-    authClientService.getUserEmail.mockResolvedValue('candidate@nexhire.vn');
+    authClientService.getUserContact.mockResolvedValue({ email: 'candidate@nexhire.vn', fullName: null });
 
     const result = await service.getMe('user-1');
 
-    expect(authClientService.getUserEmail).toHaveBeenCalledWith('user-1');
+    expect(authClientService.getUserContact).toHaveBeenCalledWith('user-1');
     expect(result.profile.contactEmail).toBe('candidate@nexhire.vn');
     expect(result.completionPercent).toBe(8);
     expect(candidateEventPublisher.publishProfileSnapshotChanged).not.toHaveBeenCalled();
+  });
+
+  it('fills a missing profile name from the account and syncs existing applications', async () => {
+    profileRepo.findOne.mockResolvedValue(createProfile());
+    profileRepo.update.mockResolvedValue({ affected: 1 });
+    authClientService.getUserContact.mockResolvedValue({
+      email: 'candidate@nexhire.vn',
+      fullName: ' Google Candidate ',
+    });
+
+    const result = await service.getMe('user-1');
+
+    expect(result.profile.fullName).toBe('Google Candidate');
+    expect(authClientService.getUserContact).toHaveBeenCalledTimes(1);
+    expect(profileRepo.update).toHaveBeenCalledWith(
+      { id: 'candidate-1', fullName: expect.anything() },
+      { fullName: 'Google Candidate' },
+    );
+    expect(candidateEventPublisher.publishProfileSnapshotChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ candidateUserId: 'user-1', fullName: 'Google Candidate' }),
+    );
   });
 
   it('returns avatarUrl when avatar document can be resolved', async () => {
@@ -1187,9 +1208,15 @@ describe('CandidateService', () => {
     expect(result.parsedAt).toBeNull();
   });
 
-  it('returns candidate and CV snapshot for applications with email fallback', async () => {
-    profileRepo.findOne.mockResolvedValue(createProfile({ contactEmail: null }));
-    authClientService.getUserEmail.mockResolvedValue('candidate@nexhire.vn');
+  it.each([
+    [null, 'Google Candidate'],
+    ['Candidate Profile', 'Candidate Profile'],
+  ])('builds the application snapshot with profile name %s', async (fullName, expectedName) => {
+    profileRepo.findOne.mockResolvedValue(createProfile({ contactEmail: null, fullName }));
+    authClientService.getUserContact.mockResolvedValue({
+      email: 'candidate@nexhire.vn',
+      fullName: 'Google Candidate',
+    });
     cvRepo.findOne.mockResolvedValue({
       id: 'cv-1',
       candidateId: 'candidate-1',
@@ -1216,6 +1243,7 @@ describe('CandidateService', () => {
       expect.objectContaining({
         candidateId: 'candidate-1',
         candidateUserId: 'user-1',
+        fullName: expectedName,
         email: 'candidate@nexhire.vn',
         candidateCvId: 'cv-1',
         cvDocumentId: 'document-1',

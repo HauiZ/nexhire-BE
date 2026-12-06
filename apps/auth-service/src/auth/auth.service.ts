@@ -409,36 +409,25 @@ export class AuthService {
       },
       relations: { user: true },
     });
-    let user = linkedIdentity?.user ?? null;
+    const user = linkedIdentity?.user;
 
     if (user) {
       this.assertUserActiveForAuth(user);
       await this.assertUserCanLoginAs(user.id, role);
+      const googleName = profile.name ?? this.nullableTrim(linkedIdentity?.fullName);
       await this.authIdentityRepo.update(
         { provider: AuthIdentityProvider.GOOGLE, providerUserId: profile.sub },
         {
           email: profile.email,
           emailVerified: profile.emailVerified,
-          fullName: profile.name,
+          fullName: googleName,
           avatarUrl: profile.picture,
           lastLoginAt: now,
         },
       );
-      await this.userRepo.update(user.id, {
-        lastLoginAt: now,
-        emailVerified: user.emailVerified || profile.emailVerified,
-        avatarUrl: user.avatarUrl ?? profile.picture,
-        fullName: user.fullName ?? profile.name,
-      });
-      user = {
-        ...user,
-        emailVerified: user.emailVerified || profile.emailVerified,
-        avatarUrl: user.avatarUrl ?? profile.picture,
-        fullName: user.fullName ?? profile.name,
-        lastLoginAt: now,
-      };
+      const updatedUser = await this.updateGoogleLoginUser(user, profile, googleName, now);
       this.logger.log(`Google login linked userId=${user.id} role=${role}`);
-      return this.buildAuthResponse(user, role);
+      return this.buildAuthResponse(updatedUser, role);
     }
 
     const existingUser = await this.userRepo.findOne({ where: { email: profile.email } });
@@ -458,23 +447,9 @@ export class AuthService {
           lastLoginAt: now,
         }),
       );
-      await this.userRepo.update(existingUser.id, {
-        lastLoginAt: now,
-        emailVerified: existingUser.emailVerified || profile.emailVerified,
-        avatarUrl: existingUser.avatarUrl ?? profile.picture,
-        fullName: existingUser.fullName ?? profile.name,
-      });
+      const updatedUser = await this.updateGoogleLoginUser(existingUser, profile, profile.name, now);
       this.logger.log(`Linked Google identity to existing userId=${existingUser.id}`);
-      return this.buildAuthResponse(
-        {
-          ...existingUser,
-          emailVerified: existingUser.emailVerified || profile.emailVerified,
-          avatarUrl: existingUser.avatarUrl ?? profile.picture,
-          fullName: existingUser.fullName ?? profile.name,
-          lastLoginAt: now,
-        },
-        role,
-      );
+      return this.buildAuthResponse(updatedUser, role);
     }
 
     const provisionedRole = await this.roleRepo.findOne({ where: { name: role } });
@@ -528,6 +503,32 @@ export class AuthService {
 
     this.logger.log(`Created Google user id=${createdUser.id} role=${role}`);
     return this.buildAuthResponse(createdUser, role);
+  }
+
+  private async updateGoogleLoginUser(
+    user: User,
+    profile: VerifiedGoogleProfile,
+    googleName: string | null,
+    now: Date,
+  ): Promise<User> {
+    const loginPatch = {
+      lastLoginAt: now,
+      emailVerified: user.emailVerified || profile.emailVerified,
+      avatarUrl: user.avatarUrl ?? profile.picture,
+    };
+    await this.userRepo.update(user.id, loginPatch);
+
+    let fullName = this.nullableTrim(user.fullName);
+    if (!fullName && googleName) {
+      const result = await this.userRepo.update(
+        { id: user.id, fullName: user.fullName ?? IsNull() },
+        { fullName: googleName },
+      );
+      fullName = result.affected === 0
+        ? this.nullableTrim((await this.userRepo.findOne({ where: { id: user.id } }))?.fullName)
+        : googleName;
+    }
+    return { ...user, ...loginPatch, fullName };
   }
 
   async verifyEmail(dto: VerifyEmailDto): Promise<VerifyEmailResponseDto> {
@@ -984,11 +985,20 @@ export class AuthService {
       });
     }
 
+    let name = this.nullableTrim(tokenInfo.name);
+    if (!name) {
+      // Google has verified this exact ID token. Read its profile claim if tokeninfo omitted it.
+      const claims = this.jwtService.decode<Pick<GoogleTokenInfoResponse, 'sub' | 'name'> | null>(idToken);
+      if (claims?.sub === tokenInfo.sub) {
+        name = this.nullableTrim(claims.name);
+      }
+    }
+
     return {
       sub: tokenInfo.sub,
       email: tokenInfo.email.trim(),
       emailVerified,
-      name: tokenInfo.name?.trim() || null,
+      name,
       picture: tokenInfo.picture?.trim() || null,
     };
   }

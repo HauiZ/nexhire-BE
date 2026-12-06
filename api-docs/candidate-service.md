@@ -1387,11 +1387,11 @@ Success response:
 
 ## Service-to-service contracts used by candidate-service
 
-Candidate-service depends on these internal contracts:
+Candidate-service depends on these internal contracts. When the candidate loads their profile and the profile name is empty, Candidate saves the account name if available and publishes the existing profile snapshot event. Application snapshots prefer the name entered in the candidate profile.
 
 | Caller flow            | Target service             | Endpoint                                                                                | Purpose                                                               |
 | ---------------------- | -------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Profile email fallback | auth-service               | `GET /api/v1/internal/auth/users/:id/contact-snapshot`                                  | Use login email when `profile.contactEmail` is empty                  |
+| Profile contact fallback | auth-service               | `GET /api/v1/internal/auth/users/:id/contact-snapshot`                                  | Use the account name and email when the corresponding profile fields are empty |
 | Avatar/CV upload       | document-storage-service   | `POST /api/v1/documents/upload`                                                         | Store candidate avatar/CV documents                                   |
 | Template CV parsing    | cv-parsing-service         | `POST /api/v1/internal/cv-parsing/template-fill`                                        | Parse uploaded CV into template snapshot without applying profile     |
 | Deleted CV cleanup     | application-service        | `GET /api/v1/internal/applications/cv-documents/:documentId/retention`                  | Check whether application retention allows physical document deletion |

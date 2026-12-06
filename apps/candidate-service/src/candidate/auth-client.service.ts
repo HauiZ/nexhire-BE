@@ -25,7 +25,7 @@ export class AuthClientService {
     private readonly configService: ConfigService,
   ) {}
 
-  async getUserEmail(userId: string): Promise<string | null> {
+  async getUserContact(userId: string): Promise<UserContactSnapshot | null> {
     const baseUrl = this.configService.get<string>('candidateService.services.authService');
     const timeout = this.configService.get<number>('candidateService.http.timeoutMs', 30000);
     const internalServiceToken = this.configService.get<string>(
@@ -46,7 +46,7 @@ export class AuthClientService {
           },
         ),
       );
-      return response.data.data.email;
+      return response.data.data;
     } catch (error) {
       const detail = error instanceof AxiosError ? error.message : String(error);
       this.logger.warn(`Auth contact snapshot lookup failed for user=${userId}: ${detail}`);

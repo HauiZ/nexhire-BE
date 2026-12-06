@@ -53,7 +53,7 @@ function createRepoMock(): MockRepo {
 describe('AuthService', () => {
   let service: AuthService;
   let dataSource: { transaction: jest.Mock };
-  let jwtService: { signAsync: jest.Mock; verifyAsync: jest.Mock };
+  let jwtService: { decode: jest.Mock; signAsync: jest.Mock; verifyAsync: jest.Mock };
   let configService: { get: jest.Mock };
   let authEventPublisher: {
     publishVerificationEmailRequested: jest.Mock;
@@ -86,6 +86,7 @@ describe('AuthService', () => {
       transaction: jest.fn(),
     };
     jwtService = {
+      decode: jest.fn((token: string) => new JwtService().decode(token)),
       signAsync: jest.fn(),
       verifyAsync: jest.fn(),
     };
@@ -583,7 +584,7 @@ describe('AuthService', () => {
     expect(jwtService.signAsync.mock.calls[0][0]).not.toHaveProperty('companyId');
   });
 
-  it('creates a candidate account from a valid Google token', async () => {
+  it('uses the validated Google token name when tokeninfo omits it', async () => {
     (global as unknown as { fetch: jest.Mock }).fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: jest.fn().mockResolvedValue({
@@ -591,7 +592,6 @@ describe('AuthService', () => {
         aud: 'google-client-id',
         email: 'google.candidate@nexhire.vn',
         email_verified: 'true',
-        name: 'Google Candidate',
         picture: 'https://lh3.googleusercontent.com/avatar.png',
       }),
     });
@@ -615,8 +615,12 @@ describe('AuthService', () => {
       async (callback: (entityManager: typeof manager) => Promise<unknown>) => callback(manager),
     );
 
+    const idToken = new JwtService().sign(
+      { sub: 'google-sub-1', name: ' Google Candidate ' },
+      { secret: 'test-only-fixture' },
+    );
     const result = await service.googleLogin({
-      idToken: 'valid-google-id-token',
+      idToken,
       role: UserRole.CANDIDATE,
     });
 
@@ -640,6 +644,7 @@ describe('AuthService', () => {
     expect(result.user).toMatchObject({
       id: 'user-google-1',
       email: 'google.candidate@nexhire.vn',
+      fullName: 'Google Candidate',
       role: UserRole.CANDIDATE,
       emailVerified: true,
     });
@@ -661,12 +666,13 @@ describe('AuthService', () => {
     userRepo.findOne.mockResolvedValue({
       id: 'user-1',
       email: 'candidate@nexhire.vn',
-      fullName: null,
+      fullName: '  ',
       phone: null,
       avatarUrl: null,
       emailVerified: false,
       status: UserStatus.ACTIVE,
     } as User);
+    userRepo.update.mockResolvedValue({ affected: 1 });
     userRoleRepo.findOne.mockResolvedValue({
       userId: 'user-1',
       role: { name: UserRole.CANDIDATE },
@@ -691,9 +697,12 @@ describe('AuthService', () => {
       'user-1',
       expect.objectContaining({
         emailVerified: true,
-        fullName: 'Candidate Updated',
         avatarUrl: 'https://lh3.googleusercontent.com/avatar-2.png',
       }),
+    );
+    expect(userRepo.update).toHaveBeenCalledWith(
+      { id: 'user-1', fullName: '  ' },
+      { fullName: 'Candidate Updated' },
     );
     expect(result.user).toMatchObject({
       id: 'user-1',
@@ -757,6 +766,7 @@ describe('AuthService', () => {
     expect(result.user).toMatchObject({
       id: 'user-1',
       email: 'candidate@nexhire.vn',
+      fullName: 'Candidate Existing',
       role: UserRole.CANDIDATE,
     });
   });
