@@ -53,6 +53,28 @@ describe('Candidate preparation gateway forwarding', () => {
   });
 });
 
+describe('Candidate application gateway forwarding', () => {
+  it.each([
+    ['/api/v1/applications', 'POST', 45_000],
+    ['/api/v1/applications/', 'POST', 45_000],
+    ['/api/v1/applications', 'GET', 5_000],
+    ['/api/v1/applications/me', 'GET', 5_000],
+    ['/api/v1/applications/application/withdraw', 'POST', 5_000],
+  ])('uses the upstream budget for %s %s', async (path, method, timeout) => {
+    const http = { request: jest.fn().mockReturnValue(of({ status: 201, data: {} })) };
+    const service = new ProxyService(
+      http as never,
+      { get: () => 'http://application-fixture' } as never,
+    );
+    await service.forward(
+      'applicationService',
+      { path, originalUrl: path, method, headers: {} } as Request,
+      { status: jest.fn().mockReturnThis(), json: jest.fn() } as never,
+    );
+    expect(http.request).toHaveBeenCalledWith(expect.objectContaining({ timeout }));
+  });
+});
+
 describe('Recruiter AI2 gateway forwarding', () => {
   it.each([
     ['applications/application/ranking-score', 'GET', 25_000],

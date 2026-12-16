@@ -415,6 +415,12 @@ Request body:
 
 Success response: application response object, status `201`.
 
+The Gateway allows up to 45 seconds for this request while Application validates
+the upstream snapshots, saves the application, publishes its event, and requests
+CV parsing or queues matching. The response does not wait for AI inference.
+If the request times out, check `GET /api/v1/applications/me` before resubmitting
+because the application may already have been saved.
+
 Errors:
 
 | Status | Meaning                                                  |

@@ -81,6 +81,15 @@ export class ProxyService {
     if (this.isJobRecommendationRead(service, req)) return 40_000;
     if (
       service === 'applicationService' &&
+      req.method === 'POST' &&
+      /^\/api\/v1\/applications\/?$/.test(req.path)
+    ) {
+      // Submission validates upstream snapshots, persists the application,
+      // publishes its event and requests the matching prerequisite.
+      return 45_000;
+    }
+    if (
+      service === 'applicationService' &&
       req.method === 'GET' &&
       (/^\/api\/v1\/recruiter\/applications\/[^/]+\/(?:ranking-score|ai2-demo|ai2-pool)\/?$/.test(
         req.path,
