@@ -90,6 +90,25 @@ class LocalM1ParityTests(unittest.TestCase):
         self.assertFalse(result["is_training_label"])
         self.assertFalse(first["automatically_supported"])
 
+    def test_rest_label_retains_a_literal_reference_without_replacing_top_semantic_hit(self):
+        texts = ('General backend work', 'Built HTTP endpoints', 'Developed GraphQL',
+                 'Developed REST endpoints', 'Implemented REST APIs')
+        candidate = CandidateMatchingSnapshot(candidateId='c', experiences=[
+            {'id': str(index), 'description': text} for index, text in enumerate(texts)
+        ])
+        model = FakeModel({
+            normalize_semantic_text(text): (score, (1 - score ** 2) ** 0.5)
+            for text, score in zip(texts, (.85, .75, .65, .55, .45), strict=True)
+        })
+        runtime = LocalM1Runtime(model, manifest())
+        skill, experience = runtime.score(job(skills=['REST API'],
+            requirements='Build REST APIs in production.'), candidate)['requirements']
+        self.assertEqual([hit['id'] for hit in skill['hits']], ['0', '1', '3'])
+        self.assertEqual(skill['ranked_evidence_ids'][:3], ('0', '1', '3'))
+        self.assertAlmostEqual(skill['hits'][0]['comparison_score'], 92.5, places=4)
+        self.assertEqual(skill['status'], 'CANDIDATE_EVIDENCE')
+        self.assertEqual([hit['id'] for hit in experience['hits']], ['0', '1', '2'])
+
     def test_negation_warning_in_both_languages_and_target_boundaries(self):
         for skill, text, warning in [("Python", "No experience with Python", True),
                                     ("Python", "Không có kinh nghiệm với Python", True),

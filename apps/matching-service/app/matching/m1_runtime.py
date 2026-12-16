@@ -8,6 +8,7 @@ import re
 import stat
 import time
 
+from app.matching.evidence_content import is_rest_label, mentions_rest
 from app.matching.normalizer import normalize_semantic_text as norm
 from app.matching.requirement_matcher import RequirementMatcher
 from app.schemas.jd_plan import source_requirements
@@ -106,6 +107,17 @@ def _negation_cue(requirement, passage):
               r"kh\u00f4ng c\u00f3 kinh nghi\u1ec7m (?:v\u1edbi|v\u1ec1)|"
               r"ch\u01b0a t\u1eebng d\u00f9ng)\s+")
     return bool(re.search(prefix + re.escape(requirement) + r"(?![\w+#])", passage))
+
+
+def _retain_rest_reference(requirement, ranked_hits):
+    # Reserve the final displayed slot for an explicit REST mention. Keep the
+    # original leading score and retrieval status used by AI2.
+    if (requirement["source"] == "skill" and is_rest_label(requirement["text"])
+            and not any(mentions_rest(hit["text"]) for hit in ranked_hits[:3])):
+        for index in range(3, len(ranked_hits)):
+            if mentions_rest(ranked_hits[index]["text"]):
+                ranked_hits.insert(2, ranked_hits.pop(index))
+                break
 
 
 # Optional display-only work, bounded independently from the retrieval batch.
@@ -265,6 +277,7 @@ class LocalM1Runtime:
                 status = "REVIEW_REQUIRED"
             else:
                 status = "CANDIDATE_EVIDENCE" if hits[0]["above_pair_reference"] else "INSUFFICIENT_SIGNAL"
+            _retain_rest_reference(requirement, hits)
             matches.append({"requirement": requirement, "status": status, "hits": tuple(hits[:3]),
                             "ranked_evidence_ids": tuple(h["id"] for h in hits), "reason_codes": tuple(reasons),
                             "policy_version": "requirement-retrieval-shadow-v1", **_SAFETY})

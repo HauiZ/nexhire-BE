@@ -215,6 +215,13 @@ application code, but production rollout/full AI1 acceptance are still pending.
 
 ### Optional source-bound display span
 
+For a standalone REST skill label, M1 recognizes REST API and REST endpoints
+as explicit mentions. If none of the three returned passages mention either
+form, the third slot can show the highest-scoring source passage that does.
+The passage retains its actual cosine score. The leading semantic score and
+retrieval status used by AI2 stay the same. Work requirements still require
+context, and negation warnings remain active.
+
 `ai1-evidence-v1` evidence and the existing `hr-review-v1` requirement/component
 `evidence[]` can now include `relevantSpan: string | null`. `text` always remains
 the complete original parent passage, with the same evidence ID/source and score.

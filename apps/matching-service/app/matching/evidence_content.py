@@ -5,15 +5,25 @@ Vocabulary is deliberately bounded; absence outside it remains unknown.
 """
 import re
 
+REST_TERM = r'rest(?:ful)?[\s-]+(?:apis?|endpoints?)'
+
 TOOLS = {
     'node': r'node\.?js', 'typescript': r'typescript', 'postgresql': r'postgres(?:ql)?',
     'mysql': r'mysql', 'git': r'git', 'aws': r'aws|amazon web services',
     'python': r'python', 'docker': r'docker',
     'authentication': r'authentication|auth|xác thực',
     'rbac': r'rbac|role[ -]based access control|role guards?|phân quyền',
-    'rest': r'rest(?:ful)?\s*apis?',
+    'rest': REST_TERM,
 
 }
+
+
+def is_rest_label(text):
+    return re.fullmatch(REST_TERM, text.strip(), re.I) is not None
+
+
+def mentions_rest(text):
+    return re.search(r'(?<![\w])(?:' + REST_TERM + r')(?![\w])', text, re.I) is not None
 
 
 def mentions(text):
@@ -28,7 +38,9 @@ def content_warnings(requirement, hits):
     if not hits or not any(expected & mentions(hit.text) for hit in hits):
         return ('NO_REQUESTED_TOOL_MENTION_IN_RETRIEVED_PASSAGES',)
     warnings = []
-    if not expected & mentions(hits[0].text):
+    # A standalone label can be read from any retrieved passage. For work
+    # requirements keep the warning when the leading passage mentions no tool.
+    if not expected & mentions(hits[0].text) and not is_rest_label(requirement):
         warnings.append('TOP_PASSAGE_LACKS_REQUESTED_TOOL_MENTION')
     # Never infer AND/OR coverage or proficiency from a lexical match.
     if any(re.search(r'\b(?:no|not|never|without)\b', hit.text, re.I)
