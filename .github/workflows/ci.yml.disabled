@@ -1,0 +1,93 @@
+# Rename to ci.yml when ready to enable this workflow in GitHub Actions.
+name: Backend CI
+
+'on':
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nestjs:
+    name: NestJS build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps --include=dev
+
+      - name: Install Poppler for PDF tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - name: Build NestJS runtime applications
+        shell: bash
+        run: |
+          services=(
+            gateway
+            auth-service
+            candidate-service
+            company-service
+            job-service
+            application-service
+            cv-parsing-service
+            notification-service
+            document-storage-service
+          )
+          for service in "${services[@]}"; do
+            npm run build -- "$service"
+          done
+
+      - name: Run Jest
+        run: npm test -- --runInBand
+
+  matching:
+    name: FastAPI compile and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/matching-service
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: apps/matching-service/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+
+      - name: Compile FastAPI source
+        run: python -m compileall -q app
+
+      - name: Run Matching tests
+        env:
+          # Required to construct the SQLAlchemy engine during imports.
+          # The tests mock database I/O.
+          DB_HOST: 127.0.0.1
+          MATCHING_SERVICE_DB_NAME: matching_ci
+          MATCHING_SERVICE_DB_USER: matching_ci
+          MATCHING_SERVICE_DB_PASS: unused
+        run: python -m unittest discover -s tests
