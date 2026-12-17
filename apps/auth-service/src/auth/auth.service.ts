@@ -788,6 +788,10 @@ export class AuthService {
       throw this.invalidRefreshToken();
     }
 
+    const user = await this.userRepo.findOne({ where: { id: payload.sub } });
+    if (!user) throw this.invalidRefreshToken();
+    this.assertUserActiveForAuth(user);
+
     const isStoredTokenValid = await this.tokenService.consumeRefreshToken({
       userId: payload.sub,
       jti: payload.jti,
@@ -798,14 +802,9 @@ export class AuthService {
       throw this.invalidRefreshToken();
     }
 
-    const user = await this.userRepo.findOne({ where: { id: payload.sub } });
-    if (!user) {
-      throw this.invalidRefreshToken();
-    }
-
-    this.assertUserActiveForAuth(user);
     await this.assertUserCanLoginAs(user.id, payload.role);
-    return this.buildAuthResponse(user, payload.role);
+    // A concurrent revocation must also invalidate a refresh already in flight.
+    return this.buildAuthResponse(user, payload.role, payload.tokenVersion);
   }
 
   async logout(dto: RefreshTokenDto): Promise<LogoutResponseDto> {
@@ -845,37 +844,42 @@ export class AuthService {
     if (user.status === UserStatus.BANNED) {
       throw new ForbiddenException({
         code: ERROR_CODES.AUTH.ACCOUNT_BANNED,
-        message: 'Account is banned',
+        message: user.statusReason || 'Account is banned',
       });
     }
 
     if (user.status === UserStatus.ARCHIVED) {
       throw new ForbiddenException({
         code: ERROR_CODES.AUTH.ACCOUNT_ARCHIVED,
-        message: 'Account is archived',
+        message: user.statusReason || 'Account is archived',
       });
     }
 
     throw new ForbiddenException({
       code: ERROR_CODES.AUTH.ACCOUNT_NOT_ACTIVE,
-      message: 'Account is not active',
+      message: user.statusReason || 'Account is not active',
     });
   }
 
-  private async buildAuthResponse(user: User, role: UserRole): Promise<AuthResponseDto> {
+  private async buildAuthResponse(
+    user: User,
+    role: UserRole,
+    validatedTokenVersion?: number,
+  ): Promise<AuthResponseDto> {
     const companyId = await this.resolveCompanyId(user.id, role);
+    const tokenVersion = validatedTokenVersion ?? await this.tokenService.getCurrentTokenVersion(user.id);
     const payload: JwtPayload = {
       sub: user.id,
       role,
       ...(companyId ? { companyId } : {}),
       jti: randomUUID(),
+      tokenVersion,
     };
     const jti = randomUUID();
     const refreshTokenExpiresIn = this.configService.get<number>(
       'authService.jwt.refreshTtl',
       604800,
     );
-    const tokenVersion = await this.tokenService.getCurrentTokenVersion(user.id);
     const refreshPayload: JwtPayload = {
       ...payload,
       jti,

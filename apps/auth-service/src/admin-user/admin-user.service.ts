@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuthUser, ERROR_CODES, paginated, UserRole } from '@nexhire/shared';
@@ -217,28 +218,47 @@ export class AdminUserService {
       });
     }
 
-    const user = await this.findUser(id);
-    const now = new Date();
-    const previousStatus = user.status;
-    user.status = status;
-    user.statusReason = reason.trim();
-    user.statusChangedBy = admin.id;
-    user.statusChangedAt = now;
+    const { saved, previousStatus, now } = await this.userRepo.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(User);
+      // Serialize simultaneous status changes for the same account.
+      const locked = await repo.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!locked) {
+        throw new NotFoundException({ code: ERROR_CODES.AUTH.USER_NOT_FOUND, message: 'User not found' });
+      }
+      const user = await this.findUser(id, repo);
+      const now = new Date();
+      const previousStatus = user.status;
+      user.status = status;
+      user.statusReason = reason.trim();
+      user.statusChangedBy = admin.id;
+      user.statusChangedAt = now;
 
-    if (status === UserStatus.SUSPENDED) {
-      user.suspendedAt = now;
-    } else if (status === UserStatus.BANNED) {
-      user.bannedAt = now;
-    } else if (status === UserStatus.ARCHIVED) {
-      user.archivedAt = now;
-    } else if (status === UserStatus.ACTIVE) {
-      user.suspendedAt = null;
-      user.bannedAt = null;
-      user.archivedAt = null;
-    }
+      if (status === UserStatus.SUSPENDED) {
+        user.suspendedAt = now;
+      } else if (status === UserStatus.BANNED) {
+        user.bannedAt = now;
+      } else if (status === UserStatus.ARCHIVED) {
+        user.archivedAt = now;
+      } else if (status === UserStatus.ACTIVE) {
+        user.suspendedAt = null;
+        user.bannedAt = null;
+        user.archivedAt = null;
+      }
 
-    const saved = await this.userRepo.save(user);
-    await this.tokenService.revokeAllUserRefreshTokens(user.id);
+      const saved = await repo.save(user);
+      try {
+        await this.tokenService.revokeAccountSessions(
+          id,
+          status === UserStatus.ACTIVE ? null : { status, reason: user.statusReason },
+        );
+      } catch {
+        throw new ServiceUnavailableException('Could not update account sessions');
+      }
+      return { saved, previousStatus, now };
+    });
     await this.adminUserEventPublisher.publishUserLifecycleChanged({
       userId: saved.id,
       email: saved.email,
@@ -270,8 +290,8 @@ export class AdminUserService {
     return new Map(links.map((link) => [link.userId, link]));
   }
 
-  private async findUser(id: string): Promise<User> {
-    const user = await this.userRepo.findOne({
+  private async findUser(id: string, repo = this.userRepo): Promise<User> {
+    const user = await repo.findOne({
       where: { id },
       relations: { userRoles: { role: true } },
     });

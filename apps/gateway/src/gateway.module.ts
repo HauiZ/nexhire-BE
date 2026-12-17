@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { PassportModule } from '@nestjs/passport';
+import { RedisModule, redisConfig } from '@nexhire/infra';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { gatewayConfig } from './config/gateway.config';
 import { validationSchema } from './config/env.validation';
@@ -17,11 +18,12 @@ import { AdminDashboardModule } from './admin-dashboard/admin-dashboard.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [gatewayConfig],
+      load: [gatewayConfig, redisConfig],
       validationSchema,
     }),
     ThrottlerModule.forRoot(buildGatewayThrottlers()),
     PassportModule,
+    RedisModule.forRoot(),
     AdminDashboardModule,
     RecruiterDashboardModule,
     ProxyModule,
@@ -30,7 +32,7 @@ import { AdminDashboardModule } from './admin-dashboard/admin-dashboard.module';
   providers: [
     JwtStrategy,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    // Decode the JWT if present (identity forwarding); never blocks the request.
+    // Keep anonymous routes available and reject revoked authenticated sessions.
     { provide: APP_GUARD, useClass: OptionalJwtAuthGuard },
   ],
 })

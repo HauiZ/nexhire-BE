@@ -692,7 +692,9 @@ User statuses:
 | `BANNED`    | Disabled for policy violations.                                            |
 | `ARCHIVED`  | Soft-deleted/hidden from normal operations.                                |
 
-`SUSPENDED`, `BANNED`, `ARCHIVED`, `INACTIVE`, and `LOCKED` users cannot login, refresh token, call `/auth/me`, or change password. Admin actions revoke all refresh tokens for that user.
+`SUSPENDED`, `BANNED`, `ARCHIVED`, `INACTIVE`, and `LOCKED` users cannot log in, refresh, call `/auth/me`, or change password. Admin lifecycle actions increment the account's Redis `tokenVersion` and update its restriction atomically. Access and refresh tokens carry that version. Gateway and Auth must share the same Redis instance.
+
+After a successful suspension or ban, the next request with an otherwise valid access JWT receives a 403 with `AUTH.ACCOUNT_NOT_ACTIVE` or `AUTH.ACCOUNT_BANNED`. The response message contains the recorded reason when available. A version mismatch on an unrestricted account returns `AUTH.SESSION_REVOKED`. Access tokens issued before the version claim was added are treated as version zero. Restoring an account increments the version again and requires a new sign-in. When Gateway cannot check Redis, it returns 503 for a signed session.
 
 ### `GET /api/v1/admin/users`
 

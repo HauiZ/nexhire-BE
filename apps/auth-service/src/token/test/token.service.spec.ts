@@ -91,4 +91,23 @@ describe('TokenService', () => {
       }),
     ).resolves.toBe(false);
   });
+
+  it('increments the session version and writes or clears the restriction atomically', async () => {
+    Object.assign(redis, { status: 'ready' });
+    const transaction = {
+      incr: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      del: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue([[null, 1], [null, 'OK']]),
+    };
+    redis.multi.mockReturnValue(transaction);
+    await service.revokeAccountSessions('user-1', { status: 'BANNED', reason: 'Review' });
+    expect(transaction.incr).toHaveBeenCalledWith('auth:token-version:user-1');
+    expect(transaction.set).toHaveBeenCalledWith(
+      'auth:account-restriction:user-1', '{"status":"BANNED","reason":"Review"}',
+    );
+    await service.revokeAccountSessions('user-1', null);
+    expect(transaction.del).toHaveBeenCalledWith('auth:account-restriction:user-1');
+    expect(transaction.exec).toHaveBeenCalledTimes(2);
+  });
 });

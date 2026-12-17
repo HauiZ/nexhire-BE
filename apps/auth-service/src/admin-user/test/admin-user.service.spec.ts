@@ -15,6 +15,7 @@ type MockRepo = {
   createQueryBuilder: jest.Mock;
   findOne: jest.Mock;
   save: jest.Mock;
+  manager: { transaction: jest.Mock };
 };
 
 function makeUser(overrides: Partial<User> = {}): User {
@@ -48,7 +49,7 @@ describe('AdminUserService', () => {
   let service: AdminUserService;
   let userRepo: MockRepo;
   let recruiterCompanyLinkRepo: { find: jest.Mock; findOne: jest.Mock };
-  let tokenService: { revokeAllUserRefreshTokens: jest.Mock };
+  let tokenService: { revokeAccountSessions: jest.Mock };
   let adminUserEventPublisher: { publishUserLifecycleChanged: jest.Mock };
 
   beforeEach(() => {
@@ -57,13 +58,14 @@ describe('AdminUserService', () => {
       createQueryBuilder: jest.fn(),
       findOne: jest.fn(),
       save: jest.fn((user: User) => Promise.resolve(user)),
+      manager: { transaction: jest.fn((fn) => fn({ getRepository: () => userRepo })) },
     };
     recruiterCompanyLinkRepo = {
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue(null),
     };
     tokenService = {
-      revokeAllUserRefreshTokens: jest.fn(),
+      revokeAccountSessions: jest.fn(),
     };
     adminUserEventPublisher = {
       publishUserLifecycleChanged: jest.fn().mockResolvedValue(undefined),
@@ -253,7 +255,7 @@ describe('AdminUserService', () => {
     });
   });
 
-  it('bans user and revokes refresh tokens', async () => {
+  it('bans a candidate and revokes account sessions', async () => {
     const user = makeUser();
     userRepo.findOne.mockResolvedValue(user);
 
@@ -269,7 +271,9 @@ describe('AdminUserService', () => {
         bannedAt: expect.any(Date),
       }),
     );
-    expect(tokenService.revokeAllUserRefreshTokens).toHaveBeenCalledWith('user-1');
+    expect(tokenService.revokeAccountSessions).toHaveBeenCalledWith('user-1', {
+      status: UserStatus.BANNED, reason: 'Policy violation',
+    });
     expect(adminUserEventPublisher.publishUserLifecycleChanged).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 'user-1',
@@ -282,6 +286,19 @@ describe('AdminUserService', () => {
       }),
     );
     expect(result.status).toBe(UserStatus.BANNED);
+  });
+
+  it('suspends a recruiter and preserves the reason for revoked sessions', async () => {
+    userRepo.findOne.mockResolvedValue(makeUser({
+      userRoles: [{ role: { name: UserRole.RECRUITER } } as UserRoleEntity],
+    }));
+    await service.suspend({ id: 'admin-1', role: UserRole.ADMIN }, 'user-1', { reason: 'Review pending' });
+    expect(tokenService.revokeAccountSessions).toHaveBeenCalledWith('user-1', {
+      status: UserStatus.SUSPENDED, reason: 'Review pending',
+    });
+    expect(adminUserEventPublisher.publishUserLifecycleChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: [UserRole.RECRUITER], reason: 'Review pending' }),
+    );
   });
 
   it('archives user as soft delete', async () => {
@@ -321,6 +338,7 @@ describe('AdminUserService', () => {
       }),
     );
     expect(result.status).toBe(UserStatus.ACTIVE);
+    expect(tokenService.revokeAccountSessions).toHaveBeenCalledWith('user-1', null);
   });
 
   it('rejects self status management', async () => {

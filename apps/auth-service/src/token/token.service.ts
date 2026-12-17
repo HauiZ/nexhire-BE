@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { REDIS_CLIENT } from '@nexhire/infra';
+import { firstValueFrom, from, timeout } from 'rxjs';
 
 @Injectable()
 export class TokenService {
@@ -83,6 +84,22 @@ export class TokenService {
 
   async revokeAllUserRefreshTokens(userId: string): Promise<void> {
     await this.redis.incr(this.buildTokenVersionKey(userId));
+  }
+
+  async revokeAccountSessions(
+    userId: string,
+    restriction: { status: string; reason: string } | null,
+  ): Promise<void> {
+    if (this.redis.status !== 'ready') throw new Error('Session store unavailable');
+    const key = `auth:account-restriction:${userId}`;
+    const transaction = this.redis.multi().incr(this.buildTokenVersionKey(userId));
+    if (restriction) transaction.set(key, JSON.stringify(restriction));
+    else transaction.del(key);
+
+    const result = await firstValueFrom(from(transaction.exec()).pipe(timeout(2_000)));
+    if (!result || result.some(([error]) => error)) {
+      throw new Error('Session revocation did not complete');
+    }
   }
 
   private buildRefreshTokenKey(userId: string, jti: string): string {

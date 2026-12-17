@@ -1357,6 +1357,7 @@ describe('AuthService', () => {
       tokenVersion: 0,
     });
     tokenService.consumeRefreshToken.mockResolvedValue(true);
+    tokenService.getCurrentTokenVersion.mockResolvedValue(1);
     (userRepo.findOne as jest.Mock).mockResolvedValue({
       id: 'user-1',
       email: 'candidate@nexhire.vn',
@@ -1407,6 +1408,21 @@ describe('AuthService', () => {
       }),
     );
     expect(result.user.role).toBe(UserRole.CANDIDATE);
+    expect(jwtService.signAsync).toHaveBeenNthCalledWith(1,
+      expect.objectContaining({ tokenVersion: 0 }), expect.anything());
+  });
+
+  it.each([
+    [UserRole.RECRUITER, UserStatus.SUSPENDED, ERROR_CODES.AUTH.ACCOUNT_NOT_ACTIVE],
+    [UserRole.CANDIDATE, UserStatus.BANNED, ERROR_CODES.AUTH.ACCOUNT_BANNED],
+  ])('rejects a signed refresh for %s after %s with the admin reason', async (role, status, code) => {
+    jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1', role, jti: 'old-jti', tokenVersion: 0 });
+    userRepo.findOne.mockResolvedValue({ id: 'user-1', status, statusReason: 'Manual review' } as User);
+    await expect(service.refreshToken({ refreshToken: 'old-refresh-token' })).rejects.toMatchObject({
+      response: { code, message: 'Manual review' },
+    });
+    expect(tokenService.consumeRefreshToken).not.toHaveBeenCalled();
+    expect(jwtService.signAsync).not.toHaveBeenCalled();
   });
 
   it('rejects refresh when token is not found in Redis', async () => {
@@ -1417,6 +1433,7 @@ describe('AuthService', () => {
       tokenVersion: 0,
     });
     tokenService.consumeRefreshToken.mockResolvedValue(false);
+    userRepo.findOne.mockResolvedValue({ id: 'user-1', status: UserStatus.ACTIVE } as User);
 
     await expect(
       service.refreshToken({
