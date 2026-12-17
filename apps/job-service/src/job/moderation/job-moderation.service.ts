@@ -40,7 +40,100 @@ export interface JobModerationResult {
   policyVersion: number | null;
 }
 
-export const DEFAULT_JOB_MODERATION_POLICY_RULES: JobModerationPolicyRules = {
+const ENGLISH_KEYWORD_ALIASES = [
+  ['RISK_KEYWORD_EASY_MONEY', 'easy money', 'easy work for high pay'],
+  ['RISK_KEYWORD_UNREALISTIC_PROMISE', 'high pay with no experience'],
+  ['RISK_KEYWORD_UNREALISTIC_REMOTE_INCOME', 'earn big working from home'],
+  ['RISK_KEYWORD_INCOME_GUARANTEE', 'guaranteed income'],
+  ['RISK_KEYWORD_UNLIMITED_INCOME', 'unlimited income'],
+  ['RISK_KEYWORD_MASS_HIRING', 'urgent mass hiring'],
+  [
+    'RISK_KEYWORD_NO_INTERVIEW',
+    'no interview required',
+    'no interview needed',
+    'no interview is required',
+  ],
+  ['RISK_KEYWORD_INSTANT_HIRING', 'same-day hiring', 'start the same day'],
+  ['RISK_KEYWORD_UPFRONT_FEE', 'upfront fee', 'upfront payment'],
+  ['RISK_KEYWORD_APPLICATION_FEE', 'application fee', 'application fees'],
+  ['RISK_KEYWORD_TRAINING_FEE', 'training fee', 'training fees'],
+  ['RISK_KEYWORD_UNIFORM_FEE', 'uniform fee', 'uniform fees'],
+  ['RISK_KEYWORD_ADVANCE_TRANSFER', 'transfer money in advance', 'advance bank transfer'],
+  ['RISK_KEYWORD_DEPOSIT', 'pay a deposit', 'upfront deposit', 'deposit is required'],
+  ['RISK_KEYWORD_TOP_UP', 'top up your account', 'top-up payment'],
+  ['RISK_KEYWORD_BUY_ACCOUNT', 'buy an account'],
+  ['RISK_KEYWORD_PRIVATE_ZALO', 'private zalo'],
+  ['RISK_KEYWORD_PRIVATE_INBOX', 'message us privately'],
+  ['RISK_KEYWORD_OFF_PLATFORM_CONTACT', 'contact us outside the platform'],
+  ['RISK_KEYWORD_EXTERNAL_LINK', 'click the external link'],
+  ['RISK_SENSITIVE_DOCUMENT_REQUEST', 'submit a photo of your id', 'send your identity document'],
+  ['RISK_SENSITIVE_HOUSEHOLD_DOCUMENT', 'send your household registration'],
+  ['RISK_BANK_CARD_REQUEST', 'photo of your bank card'],
+  ['RISK_BANK_INFO_REQUEST', 'provide your bank account number'],
+] as const;
+
+const VIETNAMESE_KEYWORD_ALIASES = [
+  ['RISK_KEYWORD_EASY_MONEY', 'việc nhẹ thu nhập cao'],
+  ['RISK_KEYWORD_UNREALISTIC_PROMISE', 'lương cao không cần kinh nghiệm'],
+  ['RISK_KEYWORD_UNREALISTIC_REMOTE_INCOME', 'làm tại nhà thu nhập cực cao'],
+  ['RISK_KEYWORD_INCOME_GUARANTEE', 'bảo đảm thu nhập'],
+  ['RISK_KEYWORD_UNLIMITED_INCOME', 'thu nhập không bị giới hạn', 'thu nhập không có trần'],
+  ['RISK_KEYWORD_MASS_HIRING', 'tuyển gấp hàng loạt'],
+  ['RISK_KEYWORD_NO_INTERVIEW', 'miễn phỏng vấn', 'không phải phỏng vấn'],
+  ['RISK_KEYWORD_INSTANT_HIRING', 'nhận việc ngay lập tức'],
+  ['RISK_KEYWORD_UPFRONT_FEE', 'thu phí trước', 'trả phí trước', 'nộp phí trước'],
+  ['RISK_KEYWORD_APPLICATION_FEE', 'phí ứng tuyển', 'phí nộp đơn'],
+  ['RISK_KEYWORD_TRAINING_FEE', 'lệ phí huấn luyện', 'phí khóa đào tạo'],
+  ['RISK_KEYWORD_UNIFORM_FEE', 'tiền mua đồng phục'],
+  ['RISK_KEYWORD_ADVANCE_TRANSFER', 'chuyển tiền trước', 'chuyển tiền ứng trước'],
+  ['RISK_KEYWORD_DEPOSIT', 'nộp tiền bảo đảm', 'tiền ký quỹ', 'ký quỹ nhận việc'],
+  ['RISK_KEYWORD_TOP_UP', 'nạp vào tài khoản', 'nạp số dư để kích hoạt'],
+  ['RISK_KEYWORD_BUY_ACCOUNT', 'trả tiền để mua quyền truy cập tài khoản'],
+  ['RISK_KEYWORD_PRIVATE_ZALO', 'nhắn zalo cá nhân'],
+  ['RISK_KEYWORD_PRIVATE_INBOX', 'nhắn tin riêng để ứng tuyển'],
+  ['RISK_KEYWORD_OFF_PLATFORM_CONTACT', 'liên hệ ngoài nền tảng'],
+  ['RISK_KEYWORD_EXTERNAL_LINK', 'bấm vào đường dẫn bên ngoài'],
+  ['RISK_SENSITIVE_DOCUMENT_REQUEST', 'gửi ảnh căn cước', 'nộp giấy tờ tùy thân'],
+  ['RISK_SENSITIVE_HOUSEHOLD_DOCUMENT', 'gửi giấy xác nhận cư trú'],
+  ['RISK_BANK_CARD_REQUEST', 'ảnh mặt trước thẻ ngân hàng'],
+  ['RISK_BANK_INFO_REQUEST', 'cung cấp thông tin tài khoản nhận tiền'],
+] as const;
+
+const ENGLISH_UPFRONT_PAYMENT_SIGNALS = [
+  'upfront fee',
+  'upfront payment',
+  'application fee',
+  'application fees',
+  'transfer money in advance',
+  'advance bank transfer',
+  'pay a deposit',
+  'upfront deposit',
+  'deposit is required',
+  'top up your account',
+  'top-up payment',
+];
+
+const VIETNAMESE_UPFRONT_PAYMENT_SIGNALS = [
+  'thu phí trước',
+  'trả phí trước',
+  'nộp phí trước',
+  'phí ứng tuyển',
+  'phí nộp đơn',
+  'chuyển tiền trước',
+  'chuyển tiền ứng trước',
+  'nộp tiền bảo đảm',
+  'tiền ký quỹ',
+  'ký quỹ nhận việc',
+  'nạp vào tài khoản',
+  'nạp số dư để kích hoạt',
+];
+
+const NEGATED_PREFIX =
+  /(?:^|\s)(?:(?:no need to|no|without|never|do not|don't|does not|doesn't|will not|won't|not required to)(?:\s+(?:any|an?|the|upfront|pay|make|provide|submit|send|request|ask|charge|for))*|(?:khong|chang)(?:\s+(?:can|phai|yeu cau|thu|bat buoc|nop|dong|tra|gui|co|bao gio|bat ky|khoan))*|mien)(?:\s+(?:(?:application|training|uniform|upfront)\s+fees?|upfront (?:deposit|payment)|deposits?|phi (?:ho so|dao tao|ung tuyen|nop don)|dat coc|nop tien bao dam|tien ky quy)\s+(?:or|and|hay|va|hoac))*\s*$/u;
+const NEGATED_SUFFIX =
+  /^\s+(?:(?:(?:is|are|will be)\s+)?(?:not (?:required|necessary|charged|collected|requested)|waived|optional)\b|will not be (?:required|charged|collected|requested)\b|(?:se )?khong (?:bat buoc|can thiet|thu|duoc thu|phai nop)\b|duoc mien\b)/u;
+
+const BASE_JOB_MODERATION_POLICY_RULES: JobModerationPolicyRules = {
   thresholds: { medium: 25, high: 50, critical: 80 },
   keywordRules: [
     ['RISK_KEYWORD_EASY_MONEY', 'viec nhe luong cao', 30, 'Job content promises easy high income'],
@@ -221,6 +314,26 @@ export const DEFAULT_JOB_MODERATION_POLICY_RULES: JobModerationPolicyRules = {
   },
 };
 
+export const DEFAULT_JOB_MODERATION_POLICY_RULES: JobModerationPolicyRules = {
+  ...BASE_JOB_MODERATION_POLICY_RULES,
+  keywordRules: [
+    ...BASE_JOB_MODERATION_POLICY_RULES.keywordRules,
+    ...[...ENGLISH_KEYWORD_ALIASES, ...VIETNAMESE_KEYWORD_ALIASES].flatMap(([id, ...aliases]) => {
+      const source = BASE_JOB_MODERATION_POLICY_RULES.keywordRules.find((rule) => rule.id === id);
+      if (!source) throw new Error(`Missing default moderation rule: ${id}`);
+      return aliases.map((keyword) => ({ ...source, keyword }));
+    }),
+  ],
+  crossSignalRules: {
+    ...BASE_JOB_MODERATION_POLICY_RULES.crossSignalRules,
+    upfrontPaymentSignals: [
+      ...BASE_JOB_MODERATION_POLICY_RULES.crossSignalRules.upfrontPaymentSignals,
+      ...ENGLISH_UPFRONT_PAYMENT_SIGNALS,
+      ...VIETNAMESE_UPFRONT_PAYMENT_SIGNALS,
+    ],
+  },
+};
+
 @Injectable()
 export class JobModerationService {
   constructor(
@@ -253,9 +366,24 @@ export class JobModerationService {
         job.benefits ?? ''
       }`,
     );
+    const clauses = [
+      job.title,
+      job.description,
+      job.requirements,
+      job.skills.join(' '),
+      job.benefits ?? '',
+    ].flatMap((field) =>
+      this.normalizeText(field)
+        .replace(/<\/?(?:p|div|li|ul|ol|br|h[1-6])\b[^>]*>/gu, '\n')
+        .replace(/<[^>]*>/gu, '')
+        .replace(/[’‘]/gu, "'")
+        .split(/[.!?]+(?=\s|$)|[;:,\n]+|\b(?:but|however|nhung|tuy nhien)\b/u)
+        .map((clause) => clause.replace(/\s+/gu, ' ').trim())
+        .filter(Boolean),
+    );
 
     for (const item of rules.keywordRules.filter((rule) => rule.enabled !== false)) {
-      if (searchableText.includes(this.normalizeText(item.keyword))) {
+      if (this.hasAffirmativePhrase(clauses, item.keyword)) {
         addRisk(item.id, item.score, item.reason);
       }
     }
@@ -264,7 +392,7 @@ export class JobModerationService {
     this.scoreSalary(job, rules, addRisk);
     this.scoreLinks(searchableText, rules, addRisk);
     this.scoreSpamSignals(job, rules, addRisk);
-    this.scoreCrossSignals(job, searchableText, rules, addRisk);
+    this.scoreCrossSignals(job, clauses, rules, addRisk);
 
     if (company.companyTrustLevel === CompanyTrustLevel.LOW) {
       addRisk(
@@ -412,13 +540,15 @@ export class JobModerationService {
 
   private scoreCrossSignals(
     job: JobModerationInput,
-    searchableText: string,
+    clauses: string[],
     rules: JobModerationPolicyRules,
     addRisk: (rule: string, points: number, reason: string) => void,
   ): void {
     if (
       job.workingType === JobWorkingType.REMOTE &&
-      rules.crossSignalRules.upfrontPaymentSignals.some((signal) => searchableText.includes(signal))
+      rules.crossSignalRules.upfrontPaymentSignals.some((signal) =>
+        this.hasAffirmativePhrase(clauses, signal),
+      )
     ) {
       addRisk(
         'REMOTE_JOB_WITH_UPFRONT_PAYMENT',
@@ -430,7 +560,9 @@ export class JobModerationService {
     if (
       job.employmentType === JobType.INTERNSHIP &&
       (job.salaryMax ?? 0) > rules.crossSignalRules.internshipNoExperienceSalaryMax &&
-      searchableText.includes('khong can kinh nghiem')
+      ['khong can kinh nghiem', 'no experience required', 'no experience needed'].some((phrase) =>
+        this.hasAffirmativePhrase(clauses, phrase),
+      )
     ) {
       addRisk(
         'INTERNSHIP_UNREALISTIC_NO_EXPERIENCE_SALARY',
@@ -438,6 +570,24 @@ export class JobModerationService {
         'Internship combines no-experience language with unusually high salary',
       );
     }
+  }
+
+  private hasAffirmativePhrase(clauses: string[], phrase: string): boolean {
+    const keyword = this.normalizeText(phrase).replace(/[’‘]/gu, "'").replace(/\s+/gu, ' ').trim();
+    if (!keyword) return false;
+
+    // Look at each occurrence so a disclaimer cannot hide a genuine request elsewhere in the JD.
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu');
+    return clauses.some((clause) =>
+      Array.from(clause.matchAll(pattern)).some((match) => {
+        const start = match.index;
+        return (
+          !NEGATED_PREFIX.test(clause.slice(0, start)) &&
+          !NEGATED_SUFFIX.test(clause.slice(start + keyword.length))
+        );
+      }),
+    );
   }
 
   private resolveRiskLevel(

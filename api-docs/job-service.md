@@ -1793,6 +1793,8 @@ Rules:
 Keyword rules:
 
 - `keywordRules.id` may be reused for aliases of the same logical rule.
+- The default moderation rules include Vietnamese and English variants. Variants for the same risk reuse the same rule ID and score once. Keyword checks and the remote upfront payment check ignore common explicit negations within the same clause.
+- An active database policy supplies the rule set for moderation. When there is no active policy, the service uses the built-in defaults. The default-rules endpoint also exposes those defaults when preparing a policy.
 - Normalized keyword text must be unique within one policy.
 - FE should not expose `keywordRules.id` as a raw editable input. Render a readable `Rule group` field instead.
 - FE should not implement duplicate/clone selected for keyword rows. Prefer `Add keyword`, `Add alias`, and `Delete selected`.
