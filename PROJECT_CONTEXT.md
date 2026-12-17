@@ -2,6 +2,18 @@
 
 > Tài liệu ngữ cảnh kỹ thuật tổng quan cho repository `nexhire-BE`, tổng hợp trực tiếp từ mã nguồn, cấu hình và quy ước phát triển hiện hành.
 
+Đọc [bản đồ dự án](docs/PROJECT_MAP.md) để tra luồng xuyên service, routing key và đường dẫn source. [API docs](api-docs/README.md) lập chỉ mục endpoint, còn [development rules](development-rules/README.md) tập hợp các quy ước khi sửa code.
+
+## Đọc nhanh các thay đổi gần đây
+
+| Khu vực | Hành vi hiện tại |
+| --- | --- |
+| Gateway | `POST /api/v1/applications` có timeout upstream 45 giây để Application kiểm tra snapshot, lưu đơn, phát event và khởi động bước chuẩn bị matching. [ProxyService](apps/gateway/src/proxy/proxy.service.ts) |
+| Auth và Candidate | Đăng nhập Google điền tên tài khoản mới hoặc tên đang trống. Khi đọc hồ sơ ứng viên, Candidate điền tên từ Auth nếu hồ sơ còn trống và phát event cập nhật snapshot. Tên ứng viên đã nhập được ưu tiên. [Auth API](api-docs/auth-service.md) · [Candidate API](api-docs/candidate-service.md) |
+| Đơn đã nộp và CV | CV xóa mềm được ẩn khỏi thư viện và không dùng cho đơn mới. Đơn đang hoạt động có thể retry parse tệp đã nộp còn được lưu giữ. Retry này chỉ cập nhật trạng thái parse. [CvService](apps/candidate-service/src/cv/cv.service.ts) |
+| Matching và HR | Với yêu cầu kỹ năng chỉ ghi REST, M1 có thể giữ đoạn nhắc rõ REST API hoặc REST endpoint ở vị trí thứ ba trong danh sách bằng chứng. Điểm semantic dẫn đầu và trạng thái truy hồi dùng cho AI2 được giữ nguyên. Application lưu tóm tắt AI theo kết quả matching và ngôn ngữ. Usage `EVIDENCE_SUMMARY` có `parseRequestId=null` và lưu `metadata.matchingResultId`. [M1 runtime](apps/matching-service/app/matching/m1_runtime.py) · [Application API](api-docs/application-service.md) · [CV Parsing API](api-docs/cv-parsing-service.md) |
+| Job | Module và route skill dictionary đã được gỡ. Migration `DropSkillDictionary` xóa các bảng tương ứng khi được áp dụng. [Job module](apps/job-service/src/job-service.module.ts) · [Migration](apps/job-service/src/migrations/1796300000000-DropSkillDictionary.ts) |
+
 ---
 
 ## 1. Tổng quan kiến trúc
@@ -44,9 +56,9 @@ flowchart LR
 | `auth-service` | NestJS | 3001 | `auth_service_db` | Đăng ký/đăng nhập (email & Google OAuth), cấp/rotate/revoke JWT (Redis), xác thực email/reset mật khẩu (OTP), liên kết recruiter–company, quản trị user. |
 | `candidate-service` | NestJS | 3002 | `candidate_service_db` | Hồ sơ ứng viên, quản lý CV (`NOT_PARSED` → `PARSING` → `PARSED`), CV templates/presets, saved jobs, followed companies, chuẩn bị & gợi ý việc làm. |
 | `company-service` | NestJS | 3003 | `company_service_db` | Hồ sơ doanh nghiệp, xác minh giấy tờ pháp lý, trust score & lịch sử trust, quản lý tenant công ty. |
-| `job-service` | NestJS | 3004 | `job_service_db` | Vòng đời tin tuyển dụng, revisions, kiểm duyệt (moderation), categories, skill dictionary, JD requirement plan. |
+| `job-service` | NestJS | 3004 | `job_service_db` | Vòng đời tin tuyển dụng, revisions, kiểm duyệt (moderation), categories, JD requirement plan. |
 | `application-service` | NestJS | 3005 | `application_service_db` | Nộp đơn, quản lý vòng tuyển dụng (ATS), lưu snapshot job/candidate/file, điều phối luồng parse & match, HR review workspace. |
-| `cv-parsing-service` | NestJS | 3006 | `cv_parsing_service_db` | Parse CV bằng LLM (Gemini / OpenAI), quản lý cấu hình AI & usage logs, import thiết kế CV template từ PDF. |
+| `cv-parsing-service` | NestJS | 3006 | `cv_parsing_service_db` | Parse CV bằng Gemini hoặc OpenAI, tóm tắt bằng chứng tuyển dụng, quản lý cấu hình và usage AI, import thiết kế CV template từ PDF. |
 | `matching-service` | **FastAPI (Python)** | 3007 | `matching_service_db` | Hàng đợi DB `match_requests`, truy hồi bằng chứng AI1 (local M1 embeddings), JD plan helper, gợi ý việc làm, AI2 demo ranking (XGBRanker opt-in). |
 | `notification-service` | NestJS | 3008 | `notification_service_db` | Thông báo in-app (PostgreSQL), gửi email qua SMTP (auth/lifecycle), monitor RabbitMQ queue & cảnh báo Telegram. |
 | `document-storage-service` | NestJS | 3009 | `document_storage_service_db` | Gateway lưu trữ file (upload multipart, metadata, signed download URL, xóa object) làm việc với MinIO/S3. |
@@ -54,7 +66,7 @@ flowchart LR
 ### Cơ chế giao tiếp
 
 - **REST HTTP công khai (Client ↔ Gateway ↔ Services)**: Toàn bộ API đi qua Gateway prefix `/api/v1`. Gateway chạy `OptionalJwtAuthGuard`, trích xuất `sub`, `role`, `companyId` rồi truyền xuống service nội bộ qua header `x-user-id`, `x-user-role`, `x-company-id`, `x-request-id`.
-- **Internal REST HTTP (Service ↔ Service)**: Giao tiếp đồng bộ dùng `@nestjs/axios` (Node) và `httpx` (Python). Các endpoint nội bộ (`/internal/*`, `/matching/*`) bảo vệ bằng header `x-internal-service-token` (`InternalServiceTokenGuard` / FastAPI dependency).
+- **Internal REST HTTP (Service ↔ Service)**: Giao tiếp đồng bộ dùng `@nestjs/axios` (Node) và `httpx` (Python). Các endpoint nội bộ dùng guard theo contract. Các route Matching FastAPI và các endpoint NestJS gắn `InternalServiceTokenGuard` kiểm tra header `x-internal-service-token`.
 - **Message Queue bất đồng bộ (RabbitMQ — không dùng gRPC)**:
   - Exchange mặc định: `nexhire.events` (type `topic`, durable).
   - Các nhóm event chính: `cv.uploaded`, `cv.parsed`, `cv.parse-failed`, `matching.completed`, `application.submitted`, `application.stage-changed`, `application.cv-viewed`, `company.posting-snapshot-changed`, `job.published`/`unpublished`/`closed`, `job.review-*`, `auth.email-verification-requested`, `auth.password-reset-requested`, `user.lifecycle-changed`.
@@ -150,7 +162,7 @@ apps/<service>/
 3. **Luồng nghiệp vụ trọng tâm (Upload CV → Apply → Parse → Match)**:
    - Upload CV: `Candidate Service` đẩy file sang `Document Storage` (MinIO/S3), lưu CV ở trạng thái `NOT_PARSED`.
    - Ứng tuyển: `Application Service` lấy snapshot Job/Candidate, lưu đơn `SUBMITTED` và publish `application.submitted` (cho `Job` đếm số đơn và `Notification` tạo thông báo in-app).
-   - Parse CV: Nếu CV chưa có kết quả chuẩn hóa (`PARSED`), `Application` yêu cầu `Candidate` chuyển CV sang `PARSING` và publish `cv.uploaded` kèm signed URL → `CV Parsing` gọi Gemini/OpenAI, lưu normalized result và publish `cv.parsed` / `cv.parse-failed`. Trong lúc chờ, trạng thái matching của đơn là `WAITING_FOR_CV_PARSE`.
+   - Parse CV: `Application` dùng lại kết quả chuẩn hóa mới nhất nếu có. Khi cần parse hoặc parse lại, `Candidate` chuyển CV sang `PARSING` và publish `cv.uploaded` kèm signed URL. `CV Parsing` gọi Gemini/OpenAI, lưu kết quả và publish `cv.parsed` hoặc `cv.parse-failed`. Trong lúc chờ, trạng thái matching của đơn là `WAITING_FOR_CV_PARSE`.
    - Matching: Khi có `ParsedResume`, `Application` gọi `POST /matching/applications/:id/requests` (có `x-internal-service-token`) → `Matching FastAPI` ghi `match_requests` → background worker poll mỗi 3s (`FOR UPDATE SKIP LOCKED`, batch 5, tối đa 3 lần thử) → sinh kết quả `evidence-only-v1` → publish `matching.completed` → `Application` cập nhật snapshot.
 
 ---
@@ -206,6 +218,7 @@ apps/<service>/
    - Worker mặc định lưu kết quả `evidence-only-v1` với `scoringStatus=NOT_AVAILABLE` và các điểm fit / `matchLevel` đều là `null` (khác với một số mô tả cũ trong README).
    - AI1 local (`MATCHING_AI1_BACKEND=local_m1`) yêu cầu cấu hình đúng `MATCHING_AI1_MANIFEST_PATH` và `MATCHING_AI1_MANIFEST_SHA256`; gợi ý việc làm yêu cầu migration `004` + `MATCHING_JOB_RECOMMENDATIONS_ENABLED=true`.
    - AI2 demo (`MATCHING_AI2_DEMO_ENABLED=true`) cần cài thêm `requirements-ai2-demo.txt` (`xgboost`) và có đủ bộ artifact tại `MATCHING_AI2_DEMO_ARTIFACT_PATH`.
+   - Python Settings mặc định tắt AI1/AI2. `.env.example` cấu hình bật cả hai và cần artifact tương ứng. AI2 trả điểm xếp hạng tương đối theo nhóm hồ sơ tương thích của tin. Launcher Docker/Render có thể tải artifact từ Hugging Face khi có `HF_MODEL_REPO_ID`.
 4. **Ranh giới bảo mật Gateway ↔ Internal Services**:
    - Các service nội bộ tin tưởng header `x-user-id` / `x-user-role` / `x-company-id` qua `InternalAuthGuard`. **Không bao giờ** expose trực tiếp port `3001–3009` ra ngoài internet.
    - Gateway proxy có route `matching/*` nhưng chỉ gắn identity headers, trong khi các route FastAPI matching yêu cầu `x-internal-service-token`. Các luồng HR/Candidate đi gián tiếp qua `application-service` / `candidate-service` / `job-service`.
@@ -216,7 +229,7 @@ apps/<service>/
    - Lưu ý 6 FK nội DB có ràng buộc chặt: xóa vật lý `users` hoặc `applications` sẽ `CASCADE` xóa `recruiter_company_links` / `application_progress_events`; xóa vật lý `categories` hoặc `companies` bị `RESTRICT` nếu còn `jobs`/`job_revisions` hoặc `verification_documents`/`trust_histories`.
 7. **Quy tắc fallback của Storage & SMTP**:
    - Object storage ưu tiên bộ biến `STORAGE_*`; muốn dùng MinIO local (`MINIO_*`) thì phải để trống các biến `STORAGE_*`.
-   - Email ưu tiên `SMTP_*` (mặc định Gmail port 587), chỉ fallback sang `MAILTRAP_SMTP_*` khi thiếu `SMTP_*`.
+   - Email dùng `SMTP_HOST` và `SMTP_PORT`, mặc định Gmail port 587. Riêng `SMTP_USER` và `SMTP_PASS` có fallback tương ứng sang `MAILTRAP_SMTP_USER` và `MAILTRAP_SMTP_PASS`.
 8. **Sai lệch tài liệu cũ & các phần stub**:
    - `notification-service` thực tế **có sở hữu DB** (`notification_service_db` cho thông báo in-app), dù README/rule cũ ghi là non-DB.
    - `web-push`, `hr-account`, và `token`/`permission` controller hiện là stub chưa triển khai đầy đủ; email template cho application đã có file `.hbs` nhưng chưa nối vào `email-events.consumer.ts`.
