@@ -1,3 +1,5 @@
+name: nexhire
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -25,6 +27,7 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     container_name: nexhire-rabbitmq
+    hostname: ${NEXHIRE_RABBITMQ_HOSTNAME:-nexhire-rabbitmq}
     restart: unless-stopped
     ports:
       - '5672:5672' # AMQP
@@ -81,9 +84,17 @@ services:
 
 volumes:
   pgdata:
+    name: ${NEXHIRE_PG_VOLUME:-${COMPOSE_PROJECT_NAME:-nexhire}_pgdata}
+    external: ${NEXHIRE_REUSE_VOLUMES:-false}
   rabbitmqdata:
+    name: ${NEXHIRE_RABBITMQ_VOLUME:-${COMPOSE_PROJECT_NAME:-nexhire}_rabbitmqdata}
+    external: ${NEXHIRE_REUSE_VOLUMES:-false}
   redisdata:
+    name: ${NEXHIRE_REDIS_VOLUME:-${COMPOSE_PROJECT_NAME:-nexhire}_redisdata}
+    external: ${NEXHIRE_REUSE_VOLUMES:-false}
   miniodata:
+    name: ${NEXHIRE_MINIO_VOLUME:-${COMPOSE_PROJECT_NAME:-nexhire}_miniodata}
+    external: ${NEXHIRE_REUSE_VOLUMES:-false}
 
 networks:
   nexhire-net:

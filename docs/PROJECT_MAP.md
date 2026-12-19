@@ -304,9 +304,11 @@ Khi khởi động qua launcher Docker/Render, `HF_MODEL_REPO_ID` bật tải ar
 ### Chạy toàn bộ trên Docker Desktop
 
 - Giữ frontend ở repo cùng cấp `../Nexthire-FE`. Dùng `.env.docker.local` riêng cho Compose, tham khảo `.env.docker.example` và đặt ba secret phiên và gọi nội bộ riêng cho máy local.
-- Chạy `npm run docker:up` từ gốc backend. Lệnh ghép Compose hạ tầng với `compose.app.yml` trong cùng project. Container `app` chạy frontend đã build, Gateway, các service Nest và Matching Python. Bốn service hạ tầng và volume vẫn do `docker-compose.yml` quản lý.
+- Chạy `npm run docker:up` từ gốc backend. Lệnh ghép Compose hạ tầng với `compose.app.yml` trong project `nexhire`. Container `app` chạy frontend đã build, Gateway, các service Nest và Matching Python.
+- Khi chuyển một stack cũ sang tên mới, `.env.docker.project.local` có thể đặt `NEXHIRE_REUSE_VOLUMES=true` cùng các biến `NEXHIRE_PG_VOLUME`, `NEXHIRE_RABBITMQ_VOLUME`, `NEXHIRE_REDIS_VOLUME`, `NEXHIRE_MINIO_VOLUME` để gắn các volume hiện có theo đúng tên. Đặt `NEXHIRE_RABBITMQ_HOSTNAME` bằng hostname của broker cũ để nó mở đúng dữ liệu node. File override chỉ chứa thông số của stack trên máy này và được Git bỏ qua.
 - Mở `http://localhost:5173`. Nginx chuyển `/api/` về Gateway. Backend ký URL object với `127.0.0.1:9000`. Trong container, Nginx chuyển cổng loopback này đến MinIO và giữ Host của chữ ký. Trình duyệt trên cùng máy đi qua cổng MinIO đã publish.
-- Model AI1/AI2 dùng thư mục `trainning/` mount chỉ đọc. App tự chạy migration và seed role/preset. Gemini/OpenAI, Google Login và SMTP cần thông tin nhà cung cấp riêng trong env Docker. Khi chỉ cần hạ tầng, chạy Compose gốc.
+- Model AI1/AI2 dùng thư mục `trainning/` mount chỉ đọc. App tự chạy migration và seed role/preset. Compose chọn OpenAI để parse CV với model mặc định `gpt-6-luna`. Có thể đặt `OPENAI_MODEL` trong env Docker để dùng model khác. Parse CV, Google Login và SMTP cần cấu hình nhà cung cấp tương ứng.
+- Khi chỉ cần hạ tầng, dùng Compose gốc. Nếu máy đã chuyển nhóm và có `.env.docker.project.local`, truyền cả `--env-file .env.docker.local --env-file .env.docker.project.local` để Compose tiếp tục dùng đúng volume.
 
 ## 8. Phạm vi chưa kiểm chứng
 
