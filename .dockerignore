@@ -15,5 +15,6 @@ apps/matching-service/.venv
 **/.venv
 **/__pycache__
 **/*.pyc
+**/.pytest_cache
 UML
 plans

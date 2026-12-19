@@ -301,6 +301,13 @@ Khi khởi động qua launcher Docker/Render, `HF_MODEL_REPO_ID` bật tải ar
 | **[SUY ĐOÁN]** Recovery matching | Claim `PROCESSING` được commit trước khi process. Chưa thấy reclaim theo lease/started-at trong vòng poll, nên worker dừng giữa hai bước có thể bỏ lại request. Cơ chế đánh dấu publish hoạt động ở transaction sau khi gửi broker, nên vẫn cần consumer chịu replay. Nguồn `apps/matching-service/app/worker.py`, `apps/matching-service/app/matching/service.py`, `apps/matching-service/app/db.py`. |
 | **[SUY ĐOÁN]** Dữ liệu CV và bộ model | Normalized CV và input snapshots có dữ liệu cá nhân; cần làm rõ retention của raw payload, parsed result và matching snapshot so với vòng đời object. Báo cáo workspace ghi artifact local phải bàn giao cùng manifest; clone BE có thể chưa đủ để tái lập demo hoặc đánh giá. Nguồn `apps/cv-parsing-service/src/cv-parsing/entities/cv-parse-result.entity.ts`, `apps/matching-service/app/matching/evidence_result.py`, `apps/candidate-service/src/cv/cv.service.ts`, `apps/matching-service/app/ranking/demo_loader.py`, `.gitignore`, `../CHUONG_5_PIPELINE_AI.md`. |
 
+### Chạy toàn bộ trên Docker Desktop
+
+- Giữ frontend ở repo cùng cấp `../Nexthire-FE`. Dùng `.env.docker.local` riêng cho Compose, tham khảo `.env.docker.example` và đặt ba secret phiên và gọi nội bộ riêng cho máy local.
+- Chạy `npm run docker:up` từ gốc backend. Lệnh ghép Compose hạ tầng với `compose.app.yml` trong cùng project. Container `app` chạy frontend đã build, Gateway, các service Nest và Matching Python. Bốn service hạ tầng và volume vẫn do `docker-compose.yml` quản lý.
+- Mở `http://localhost:5173`. Nginx chuyển `/api/` về Gateway. Backend ký URL object với `127.0.0.1:9000`. Trong container, Nginx chuyển cổng loopback này đến MinIO và giữ Host của chữ ký. Trình duyệt trên cùng máy đi qua cổng MinIO đã publish.
+- Model AI1/AI2 dùng thư mục `trainning/` mount chỉ đọc. App tự chạy migration và seed role/preset. Gemini/OpenAI, Google Login và SMTP cần thông tin nhà cung cấp riêng trong env Docker. Khi chỉ cần hạ tầng, chạy Compose gốc.
+
 ## 8. Phạm vi chưa kiểm chứng
 
 - Đã đọc source/config/contract theo các đường chạy mô tả, kiểm kê controller/entities/migrations và đối chiếu repo FE cùng cấp. Các test unit, browser smoke, flow integration và trạng thái DB/broker thật chưa được thực thi trong lần này. Nơi kiểm tra tiếp `test/test-flows/README.md`, `apps/matching-service/tests/README.md`, `../Nexthire-FE/tests/`.

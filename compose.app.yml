@@ -1,0 +1,52 @@
+services:
+  app:
+    build:
+      context: .
+      target: local-stack
+      additional_contexts:
+        frontend: ../Nexthire-FE
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+    env_file: .env.docker.local
+    environment:
+      GATEWAY_PORT: '3000'
+      DB_HOST: postgres
+      DB_PORT: '5432'
+      DB_SSL: 'false'
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_MANAGEMENT_URL: http://rabbitmq:15672
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      STORAGE_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+      STORAGE_BUCKET_NAME: ${MINIO_BUCKET:-nexhire}
+      FRONTEND_URL: http://localhost:5173
+      RUN_MIGRATIONS_ON_START: 'true'
+      RENDER_INTERNAL_START_DELAY_MS: '0'
+      RENDER_INTERNAL_START_INTERVAL_MS: '1000'
+    ports:
+      - '127.0.0.1:5173:5173'
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - type: bind
+        source: ./trainning
+        target: /app/trainning
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - nexhire-net
+    healthcheck:
+      test: ['CMD', 'node', 'scripts/docker/check-stack.js']
+      start_period: 120s
+      interval: 10s
+      timeout: 5s
+      retries: 5

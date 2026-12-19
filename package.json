@@ -20,6 +20,7 @@
     "matching:venv": "node scripts/matching-service.js venv",
     "matching:install": "node scripts/matching-service.js install",
     "matching:migrate": "node scripts/matching-service.js migrate",
+    "docker:up": "docker compose --env-file .env.docker.local -f docker-compose.yml -f compose.app.yml up --build -d --wait",
     "matching:test": "node scripts/matching-service.js test",
     "start:matching-service": "node scripts/matching-service.js start",
     "start:notification-service": "nest start notification-service --watch",
