@@ -134,6 +134,7 @@ describe('JobService', () => {
   };
   let companySnapshotService: {
     getPostingSnapshot: jest.Mock;
+    getCurrentPostingSnapshot: jest.Mock;
   };
   let moderationService: {
     moderate: jest.Mock;
@@ -173,6 +174,7 @@ describe('JobService', () => {
   };
   let manager: {
     getRepository: jest.Mock;
+    query: jest.Mock;
     increment: jest.Mock;
     save: jest.Mock;
     update: jest.Mock;
@@ -343,6 +345,10 @@ describe('JobService', () => {
     };
     companySnapshotService = {
       getPostingSnapshot: jest.fn(),
+      getCurrentPostingSnapshot: jest.fn().mockResolvedValue({
+        companyStatus: CompanyStatusSnapshot.APPROVED,
+        snapshotAt: publishedJob.companySnapshotAt,
+      }),
     };
     moderationService = {
       moderate: jest.fn(),
@@ -390,6 +396,7 @@ describe('JobService', () => {
         }
         return processedEventRepo;
       }),
+      query: jest.fn().mockResolvedValue([{ subject_id: 'snapshot' }]),
       increment: jest.fn(),
       save: jest.fn((entityOrTarget, maybeEntity) =>
         Promise.resolve(maybeEntity ?? entityOrTarget),
@@ -526,6 +533,7 @@ describe('JobService', () => {
         riskScore: 45,
         riskLevel: JobModerationRiskLevel.MEDIUM,
       }),
+      expect.any(Object),
     );
   });
 
@@ -664,7 +672,8 @@ describe('JobService', () => {
     });
 
     expect(result.status).toBe(JobStatus.PUBLISHED);
-    expect(jobRepo.save).toHaveBeenCalledWith(
+    expect(manager.save).toHaveBeenCalledWith(
+      Job,
       expect.objectContaining({
         status: JobStatus.PUBLISHED,
         reviewedByUserId: admin.id,
@@ -684,6 +693,7 @@ describe('JobService', () => {
         jobId: publishedJob.id,
         companyId: publishedJob.companyId,
       }),
+      expect.any(Object),
     );
     expect(jobEventPublisher.publishJobReviewResultChanged).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -693,6 +703,7 @@ describe('JobService', () => {
         status: JobStatus.PUBLISHED,
         decision: JobReviewDecision.APPROVE,
       }),
+      expect.any(Object),
     );
     expect(jobEventPublisher.publishReviewTrustSignal).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -703,6 +714,7 @@ describe('JobService', () => {
         decision: JobReviewDecision.APPROVE,
         riskLevel: JobModerationRiskLevel.LOW,
       }),
+      expect.any(Object),
     );
   });
 
@@ -789,7 +801,8 @@ describe('JobService', () => {
 
     const result = await service.closeMine(user, publishedJob.id, { reason: 'Position filled' });
 
-    expect(jobRepo.save).toHaveBeenCalledWith(
+    expect(manager.save).toHaveBeenCalledWith(
+      Job,
       expect.objectContaining({
         status: JobStatus.CLOSED,
         closedAt: expect.any(Date),
@@ -806,6 +819,7 @@ describe('JobService', () => {
         companyId: publishedJob.companyId,
         reason: 'Position filled',
       }),
+      expect.any(Object),
     );
     expect(result.status).toBe(JobStatus.CLOSED);
     expectRecruiterReviewFieldsOnly(result);
@@ -904,7 +918,7 @@ describe('JobService', () => {
 
     expect(manager.update).toHaveBeenCalledWith(
       Job,
-      { companyId: publishedJob.companyId },
+      { companyId: publishedJob.companyId, companySnapshotAt: expect.any(Object) },
       expect.objectContaining({
         companyName: 'Renamed Company',
         companyLogoUrl: null,
@@ -913,7 +927,7 @@ describe('JobService', () => {
       }),
     );
     expect(manager.find).toHaveBeenCalledWith(Job, {
-      where: { companyId: publishedJob.companyId },
+      where: { companyId: publishedJob.companyId, companySnapshotAt: expect.any(Object) },
     });
     expect(manager.save).toHaveBeenCalledWith(
       Job,
@@ -935,6 +949,19 @@ describe('JobService', () => {
         status: JobRevisionStatus.SHOULD_REJECT,
       }),
     );
+  });
+
+  it('ignores an old company snapshot after a newer version was committed', async () => {
+    manager.query.mockResolvedValueOnce([]);
+
+    await service.syncCompanyPostingSnapshot({
+      companyId: publishedJob.companyId,
+      companyStatus: CompanyStatusSnapshot.SUSPENDED,
+      changedAt: '2026-07-16T00:00:00.000Z',
+    });
+
+    expect(companyPostingSnapshotRepo.upsert).not.toHaveBeenCalled();
+    expect(manager.update).not.toHaveBeenCalled();
   });
 
   it('keeps public detail lightweight and hides moderation/internal fields', async () => {
@@ -1473,6 +1500,7 @@ describe('JobService', () => {
         riskScore: 12,
         riskLevel: JobModerationRiskLevel.LOW,
       }),
+      expect.any(Object),
     );
   });
 
@@ -1527,6 +1555,7 @@ describe('JobService', () => {
         companyId: publishedJob.companyId,
         revisionId: revision.id,
       }),
+      manager,
     );
     expect(jobEventPublisher.publishJobRevisionReviewResultChanged).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1536,6 +1565,7 @@ describe('JobService', () => {
         status: JobRevisionStatus.APPROVED,
         decision: JobReviewDecision.APPROVE,
       }),
+      expect.any(Object),
     );
     expect(jobEventPublisher.publishReviewTrustSignal).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1544,6 +1574,7 @@ describe('JobService', () => {
         decision: JobReviewDecision.APPROVE,
         riskLevel: JobModerationRiskLevel.LOW,
       }),
+      expect.any(Object),
     );
   });
 

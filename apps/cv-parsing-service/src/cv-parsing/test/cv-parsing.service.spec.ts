@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { CvParsingService } from '../cv-parsing.service';
 import { CvParseContext, CvParseProvider, CvParseRequestStatus } from '../entities/cv-parsing.enum';
@@ -13,6 +13,7 @@ import { ProviderConfigurationException } from '../../openai/provider-configurat
 
 describe('CvParsingService', () => {
   let service: CvParsingService;
+  let manager: EntityManager;
   let aiManagementService: { getRuntimeConfig: jest.Mock; recordUsage: jest.Mock };
   let publisher: { publishCvParseFailed: jest.Mock };
   let openAiClient: { parseResumeFromUrl: jest.Mock };
@@ -74,8 +75,14 @@ describe('CvParsingService', () => {
     publisher = { publishCvParseFailed: jest.fn().mockResolvedValue(undefined) };
     openAiClient = { parseResumeFromUrl: jest.fn() };
 
+    manager = {
+      findOneOrFail: parseRequestRepo.findOneOrFail,
+      update: jest.fn((_entity, ...args) => parseRequestRepo.update(...args)),
+    } as unknown as EntityManager;
     service = new CvParsingService(
-      {} as DataSource,
+      {
+        transaction: (run: (tx: EntityManager) => unknown) => run(manager),
+      } as unknown as DataSource,
       configService as unknown as ConfigService,
       aiManagementService as unknown as AiManagementService,
       publisher as unknown as CvParseEventPublisher,
@@ -179,6 +186,7 @@ describe('CvParsingService', () => {
         parseRequestId: 'parse-request-1',
         errorMessage: failure.message,
       }),
+      manager,
     );
     expect(parseRequestRepo.update.mock.invocationCallOrder.at(-1)).toBeLessThan(
       publisher.publishCvParseFailed.mock.invocationCallOrder[0],

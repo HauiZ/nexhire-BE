@@ -114,6 +114,9 @@ describe('FollowedCompanyService', () => {
   beforeEach(() => {
     candidateRepo = createRepo();
     followedCompanyRepo = createRepo();
+    Object.assign(followedCompanyRepo, {
+      manager: { transaction: (run: (manager: object) => unknown) => run({}) },
+    });
     companySnapshotClient = { getPostingSnapshot: jest.fn() };
     documentClientService = { createDownloadUrl: jest.fn() };
     jobSnapshotClient = { getSavedSnapshot: jest.fn() };
@@ -247,6 +250,7 @@ describe('FollowedCompanyService', () => {
         jobId: '33333333-3333-3333-3333-333333333333',
         candidateUserIds: ['user-1', 'user-2'],
       }),
+      expect.any(Object),
     );
   });
 });

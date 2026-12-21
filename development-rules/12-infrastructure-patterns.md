@@ -27,6 +27,9 @@
 - Queue names are config values, not hardcoded.
 - Email, AI parsing, matching, and document lifecycle work should be event-driven when possible.
 - Consumers must log failures and choose explicit ack/nack behavior.
+- Write active domain events inside the producer's local DB transaction with `enqueueDomainEvent`. Matching uses its persisted result and publication timestamp for the same responsibility.
+- Preserve routing keys and wire payloads on rollout. Keep one event ID across publication retries. Use a domain dedupe key or a durable receipt in the consumer, and gate timestamped snapshots against the last applied version.
+- Route retry to the subscriber that failed. Treat external calls as repeatable or use the provider's idempotency mechanism. For SMTP, retain the recovery procedure for the crash-after-send case.
 
 ## 5. HTTP clients
 

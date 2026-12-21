@@ -156,24 +156,29 @@ export class FollowedCompanyService {
       return;
     }
 
-    await this.eventPublisher.publishJobPublished({
-      jobId: snapshot.id,
-      jobTitle: snapshot.title,
-      companyId: snapshot.companyId,
-      companyName: snapshot.companyName,
-      companyLogoUrl: snapshot.companyLogoUrl,
-      companyLogoDocumentId: snapshot.companyLogoDocumentId,
-      experienceLevel: snapshot.experienceLevel,
-      location: snapshot.location,
-      salaryMin: snapshot.salaryMin,
-      salaryMax: snapshot.salaryMax,
-      salaryCurrency: snapshot.salaryCurrency,
-      isSalaryVisible: snapshot.isSalaryVisible,
-      publishedAt: payload.publishedAt ?? this.toIso(snapshot.publishedAt),
-      candidateUserIds,
+    await this.followedCompanyRepo.manager.transaction(async (manager) => {
+      await this.eventPublisher.publishJobPublished(
+        {
+          jobId: snapshot.id,
+          jobTitle: snapshot.title,
+          companyId: snapshot.companyId,
+          companyName: snapshot.companyName,
+          companyLogoUrl: snapshot.companyLogoUrl,
+          companyLogoDocumentId: snapshot.companyLogoDocumentId,
+          experienceLevel: snapshot.experienceLevel,
+          location: snapshot.location,
+          salaryMin: snapshot.salaryMin,
+          salaryMax: snapshot.salaryMax,
+          salaryCurrency: snapshot.salaryCurrency,
+          isSalaryVisible: snapshot.isSalaryVisible,
+          publishedAt: payload.publishedAt ?? this.toIso(snapshot.publishedAt),
+          candidateUserIds,
+        },
+        manager,
+      );
     });
     this.logger.log(
-      `Published followed company notifications jobId=${payload.jobId} followers=${candidateUserIds.length}`,
+      `Queued followed company notifications jobId=${payload.jobId} followers=${candidateUserIds.length}`,
     );
   }
 

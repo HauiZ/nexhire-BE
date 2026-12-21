@@ -16,7 +16,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuthUser, ERROR_CODES, JwtPayload, UserRole } from '@nexhire/shared';
 import * as bcrypt from 'bcrypt';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { AuthMeResponseDto } from './dto/auth-me-response.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -193,10 +193,15 @@ export class AuthService {
         }),
       );
 
+      await this.publishVerificationEmail(
+        manager,
+        email,
+        fullName,
+        verificationToken,
+        verificationExpiresAt,
+      );
       return createdUser;
     });
-
-    await this.publishVerificationEmail(email, fullName, verificationToken, verificationExpiresAt);
     this.logger.log(`Registered user id=${user.id} role=${registrationRole}`);
     return this.buildAuthResponse(user, registrationRole);
   }
@@ -447,7 +452,12 @@ export class AuthService {
           lastLoginAt: now,
         }),
       );
-      const updatedUser = await this.updateGoogleLoginUser(existingUser, profile, profile.name, now);
+      const updatedUser = await this.updateGoogleLoginUser(
+        existingUser,
+        profile,
+        profile.name,
+        now,
+      );
       this.logger.log(`Linked Google identity to existing userId=${existingUser.id}`);
       return this.buildAuthResponse(updatedUser, role);
     }
@@ -524,9 +534,10 @@ export class AuthService {
         { id: user.id, fullName: user.fullName ?? IsNull() },
         { fullName: googleName },
       );
-      fullName = result.affected === 0
-        ? this.nullableTrim((await this.userRepo.findOne({ where: { id: user.id } }))?.fullName)
-        : googleName;
+      fullName =
+        result.affected === 0
+          ? this.nullableTrim((await this.userRepo.findOne({ where: { id: user.id } }))?.fullName)
+          : googleName;
     }
     return { ...user, ...loginPatch, fullName };
   }
@@ -624,14 +635,16 @@ export class AuthService {
     const sentAt = new Date();
     const resendCount = verification.resendCount + 1;
 
-    await this.emailVerificationRepo.update(verification.id, {
-      tokenHash: this.hashToken(token),
-      expiresAt,
-      lastSentAt: sentAt,
-      resendCount,
-    });
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(EmailVerification, verification.id, {
+        tokenHash: this.hashToken(token),
+        expiresAt,
+        lastSentAt: sentAt,
+        resendCount,
+      });
 
-    await this.publishVerificationEmail(email, user.fullName, token, expiresAt);
+      await this.publishVerificationEmail(manager, email, user.fullName, token, expiresAt);
+    });
     this.logger.log(`Verification email resent userId=${user.id} resendCount=${resendCount}`);
 
     return {
@@ -867,7 +880,8 @@ export class AuthService {
     validatedTokenVersion?: number,
   ): Promise<AuthResponseDto> {
     const companyId = await this.resolveCompanyId(user.id, role);
-    const tokenVersion = validatedTokenVersion ?? await this.tokenService.getCurrentTokenVersion(user.id);
+    const tokenVersion =
+      validatedTokenVersion ?? (await this.tokenService.getCurrentTokenVersion(user.id));
     const payload: JwtPayload = {
       sub: user.id,
       role,
@@ -992,7 +1006,9 @@ export class AuthService {
     let name = this.nullableTrim(tokenInfo.name);
     if (!name) {
       // Google has verified this exact ID token. Read its profile claim if tokeninfo omitted it.
-      const claims = this.jwtService.decode<Pick<GoogleTokenInfoResponse, 'sub' | 'name'> | null>(idToken);
+      const claims = this.jwtService.decode<Pick<GoogleTokenInfoResponse, 'sub' | 'name'> | null>(
+        idToken,
+      );
       if (claims?.sub === tokenInfo.sub) {
         name = this.nullableTrim(claims.name);
       }
@@ -1162,19 +1178,22 @@ export class AuthService {
     const token = this.generatePasswordResetToken();
     const expiresAt = this.buildPasswordResetExpiry();
 
-    await this.passwordResetTokenRepo.save(
-      this.passwordResetTokenRepo.create({
-        userId: user.id,
-        email: user.email,
-        tokenHash: this.hashToken(token),
-        expiresAt,
-        usedAt: null,
-        lastSentAt: new Date(),
-        resendCount: 0,
-      }),
-    );
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(
+        PasswordResetToken,
+        this.passwordResetTokenRepo.create({
+          userId: user.id,
+          email: user.email,
+          tokenHash: this.hashToken(token),
+          expiresAt,
+          usedAt: null,
+          lastSentAt: new Date(),
+          resendCount: 0,
+        }),
+      );
 
-    await this.publishPasswordResetEmail(user.email, user.fullName, token, expiresAt);
+      await this.publishPasswordResetEmail(manager, user.email, user.fullName, token, expiresAt);
+    });
   }
 
   private async rotatePasswordResetToken(
@@ -1185,54 +1204,52 @@ export class AuthService {
     const expiresAt = this.buildPasswordResetExpiry();
     const resendCount = resetToken.resendCount + 1;
 
-    await this.passwordResetTokenRepo.update(resetToken.id, {
-      tokenHash: this.hashToken(token),
-      expiresAt,
-      lastSentAt: new Date(),
-      resendCount,
-    });
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(PasswordResetToken, resetToken.id, {
+        tokenHash: this.hashToken(token),
+        expiresAt,
+        lastSentAt: new Date(),
+        resendCount,
+      });
 
-    await this.publishPasswordResetEmail(user.email, user.fullName, token, expiresAt);
+      await this.publishPasswordResetEmail(manager, user.email, user.fullName, token, expiresAt);
+    });
   }
 
   private async publishVerificationEmail(
+    manager: EntityManager,
     email: string,
     fullName: string | null,
     token: string,
     expiresAt: Date,
   ): Promise<void> {
-    try {
-      await this.authEventPublisher.publishVerificationEmailRequested({
+    await this.authEventPublisher.publishVerificationEmailRequested(
+      {
         email,
         fullName,
         token,
         expiresAt: expiresAt.toISOString(),
-      });
-    } catch (error) {
-      this.logger.warn(
-        `Failed to publish verification email event email=${email}: ${(error as Error).message}`,
-      );
-    }
+      },
+      manager,
+    );
   }
 
   private async publishPasswordResetEmail(
+    manager: EntityManager,
     email: string,
     fullName: string | null,
     token: string,
     expiresAt: Date,
   ): Promise<void> {
-    try {
-      await this.authEventPublisher.publishPasswordResetRequested({
+    await this.authEventPublisher.publishPasswordResetRequested(
+      {
         email,
         fullName,
         token,
         expiresAt: expiresAt.toISOString(),
-      });
-    } catch (error) {
-      this.logger.warn(
-        `Failed to publish password reset email event email=${email}: ${(error as Error).message}`,
-      );
-    }
+      },
+      manager,
+    );
   }
 
   private getVerificationConfig(): {

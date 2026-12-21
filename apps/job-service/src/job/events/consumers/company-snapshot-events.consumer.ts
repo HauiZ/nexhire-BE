@@ -1,3 +1,4 @@
+import { createRabbitMqChannel, retryOrRequeue, setupReliableQueue } from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EVENTS, QUEUES } from '@nexhire/shared';
@@ -11,6 +12,7 @@ export class CompanySnapshotEventsConsumer implements OnModuleInit, OnModuleDest
   private readonly logger = new Logger(CompanySnapshotEventsConsumer.name);
   private connection?: AmqpConnectionManager;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -30,17 +32,20 @@ export class CompanySnapshotEventsConsumer implements OnModuleInit, OnModuleDest
       return;
     }
 
+    this.retryRoute = { exchange, queueName: queueName };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.COMPANY_POSTING_SNAPSHOT_CHANGED);
+        await setupReliableQueue(channel, {
+          exchange,
+          queueName: queueName,
+          bindingKeys: [EVENTS.COMPANY_POSTING_SNAPSHOT_CHANGED],
+        });
         await channel.consume(queueName, (message) => this.consumeSnapshotChanged(message), {
           noAck: false,
         });
@@ -67,7 +72,11 @@ export class CompanySnapshotEventsConsumer implements OnModuleInit, OnModuleDest
       this.channel.ack(message);
     } catch (error) {
       this.logger.error('Failed to process company snapshot event', error as Error);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 

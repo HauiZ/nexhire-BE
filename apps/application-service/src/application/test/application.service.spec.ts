@@ -1,6 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { ApplicationProgressStep, ApplicationStage, ERROR_CODES, UserRole } from '@nexhire/shared';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { ApplicationInternalClientService } from '../application-internal-client.service';
 import { ApplicationService } from '../application.service';
 import { Application, ApplicationMatchLevel } from '../entities/application.entity';
@@ -78,6 +78,7 @@ const parsedResume = {
 
 describe('ApplicationService', () => {
   let service: ApplicationService;
+  let manager: EntityManager;
   let repo: MockRepo;
   let progressEventRepo: Pick<MockRepo, 'find' | 'findOne' | 'save' | 'create'>;
   let internalClient: {
@@ -117,6 +118,13 @@ describe('ApplicationService', () => {
       save: jest.fn((payload: ApplicationProgressEvent) => Promise.resolve(payload)),
       create: jest.fn((payload: Partial<ApplicationProgressEvent>) => payload),
     };
+    manager = {
+      save: repo.save,
+      getRepository: jest.fn((entity) => (entity === Application ? repo : progressEventRepo)),
+    } as unknown as EntityManager;
+    Object.assign(repo, {
+      manager: { transaction: jest.fn((run: (tx: EntityManager) => unknown) => run(manager)) },
+    });
     internalClient = {
       getJobApplicationSnapshot: jest.fn().mockResolvedValue({
         id: application.jobId,
@@ -238,6 +246,7 @@ describe('ApplicationService', () => {
         candidateAvatarDocumentId: application.candidateAvatarDocumentId,
         companyLogoUrl: application.companyLogoUrl,
       }),
+      manager,
     );
     expect(progressEventRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -430,6 +439,7 @@ describe('ApplicationService', () => {
         candidateUserId: application.candidateUserId,
         viewedByUserId: recruiterUser.id,
       }),
+      manager,
     );
     expect(result.url).toBe('https://storage.local/cv');
   });
@@ -616,6 +626,7 @@ describe('ApplicationService', () => {
         companyLogoUrl: application.companyLogoUrl,
         candidateAvatarDocumentId: application.candidateAvatarDocumentId,
       }),
+      manager,
     );
     expect(progressEventRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -834,8 +845,9 @@ describe('ApplicationService', () => {
       documentId: 'different-document',
     });
 
-    await expect(service.requestCompanyApplicationMatch(recruiterUser, application.id))
-      .rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.requestCompanyApplicationMatch(recruiterUser, application.id),
+    ).rejects.toMatchObject({ status: 409 });
     expect(internalClient.createApplicationMatchRequest).not.toHaveBeenCalled();
   });
 
@@ -991,6 +1003,7 @@ describe('ApplicationService', () => {
         previousStatus: ApplicationStage.SUBMITTED,
         status: ApplicationStage.CANCELLED,
       }),
+      manager,
     );
     expect(progressEventRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({

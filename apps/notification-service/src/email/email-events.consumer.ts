@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EVENTS, QUEUES, unwrapEventData } from '@nexhire/shared';
+import { createRabbitMqChannel, retryOrRequeue, setupReliableQueue } from '@nexhire/infra';
+import { EVENTS, isEventEnvelope, QUEUES, unwrapEventData } from '@nexhire/shared';
 import { AmqpConnectionManager, ChannelWrapper, connect } from 'amqp-connection-manager';
 import { ConfirmChannel, ConsumeMessage } from 'amqplib';
+import { DataSource } from 'typeorm';
 import { EmailService } from './email.service';
 
 type VerifyEmailEventPayload = {
@@ -11,8 +14,6 @@ type VerifyEmailEventPayload = {
   token: string;
   expiresAt: string;
 };
-
-type PasswordResetEventPayload = VerifyEmailEventPayload;
 
 type UserLifecycleEventPayload = {
   userId: string;
@@ -33,6 +34,7 @@ export class EmailEventsConsumer implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly configService: ConfigService,
     private readonly emailService: EmailService,
+    private readonly dataSource: DataSource,
   ) {}
 
   onModuleInit(): void {
@@ -62,36 +64,24 @@ export class EmailEventsConsumer implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.assertQueue(passwordResetQueueName, { durable: true });
-        await channel.assertQueue(userLifecycleQueueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.AUTH_EMAIL_VERIFICATION_REQUESTED);
-        await channel.bindQueue(
-          passwordResetQueueName,
-          exchange,
-          EVENTS.AUTH_PASSWORD_RESET_REQUESTED,
-        );
-        await channel.bindQueue(userLifecycleQueueName, exchange, EVENTS.USER_LIFECYCLE_CHANGED);
-        await channel.consume(queueName, (message) => this.consumeVerifyEmail(message), {
-          noAck: false,
-        });
-        await channel.consume(
-          passwordResetQueueName,
-          (message) => this.consumePasswordResetEmail(message),
+        await channel.prefetch(4);
+        const subscriptions = [
+          { queueName, bindingKeys: [EVENTS.AUTH_EMAIL_VERIFICATION_REQUESTED] },
           {
-            noAck: false,
+            queueName: passwordResetQueueName,
+            bindingKeys: [EVENTS.AUTH_PASSWORD_RESET_REQUESTED],
           },
-        );
-        await channel.consume(
-          userLifecycleQueueName,
-          (message) => this.consumeUserLifecycleEmail(message),
-          {
+          { queueName: userLifecycleQueueName, bindingKeys: [EVENTS.USER_LIFECYCLE_CHANGED] },
+        ];
+        for (const subscription of subscriptions) {
+          const route = { exchange, ...subscription };
+          await setupReliableQueue(channel, route);
+          await channel.consume(route.queueName, (message) => this.consume(message, route), {
             noAck: false,
-          },
-        );
+          });
+        }
       },
     });
   }
@@ -101,54 +91,87 @@ export class EmailEventsConsumer implements OnModuleInit, OnModuleDestroy {
     await this.connection?.close();
   }
 
-  private async consumeVerifyEmail(message: ConsumeMessage | null): Promise<void> {
-    if (!message || !this.channel) {
+  private async consume(
+    message: ConsumeMessage | null,
+    route: { exchange: string; queueName: string },
+  ): Promise<void> {
+    if (!message || !this.channel) return;
+    try {
+      const decoded: unknown = JSON.parse(message.content.toString());
+      const eventId =
+        message.properties.messageId ?? (isEventEnvelope(decoded) ? decoded.eventId : undefined);
+      const payload = unwrapEventData(decoded);
+      const send = () => this.deliver(message.fields.routingKey, payload);
+      if (eventId) {
+        await this.deliverOnce(route.queueName, eventId, send);
+      } else {
+        // Existing messages from before the migration did not always identify the event.
+        await send();
+      }
+      this.channel.ack(message);
+    } catch {
+      // Transport errors may contain recipients or message details.
+      this.logger.error(`Email event delivery failed queue=${route.queueName}`);
+      await retryOrRequeue(this.channel, message, route, this.logger);
+    }
+  }
+
+  private async deliver(routingKey: string, raw: unknown): Promise<void> {
+    if (routingKey === EVENTS.USER_LIFECYCLE_CHANGED) {
+      await this.emailService.sendUserLifecycleEmail(raw as UserLifecycleEventPayload);
       return;
     }
-
-    try {
-      const payload = unwrapEventData(
-        JSON.parse(message.content.toString()) as VerifyEmailEventPayload,
-      );
+    const payload = raw as VerifyEmailEventPayload;
+    const expiresAt = Date.parse(payload.expiresAt);
+    if (!Number.isFinite(expiresAt)) throw new Error('Invalid email event expiry');
+    if (expiresAt <= Date.now()) return;
+    if (routingKey === EVENTS.AUTH_EMAIL_VERIFICATION_REQUESTED) {
       await this.emailService.sendVerifyEmail(payload);
-      this.channel.ack(message);
-    } catch (error) {
-      this.logger.error('Failed to process verify-email event', error as Error);
-      this.channel.nack(message, false, false);
-    }
-  }
-
-  private async consumePasswordResetEmail(message: ConsumeMessage | null): Promise<void> {
-    if (!message || !this.channel) {
-      return;
-    }
-
-    try {
-      const payload = unwrapEventData(
-        JSON.parse(message.content.toString()) as PasswordResetEventPayload,
-      );
+    } else if (routingKey === EVENTS.AUTH_PASSWORD_RESET_REQUESTED) {
       await this.emailService.sendPasswordResetEmail(payload);
-      this.channel.ack(message);
-    } catch (error) {
-      this.logger.error('Failed to process password-reset event', error as Error);
-      this.channel.nack(message, false, false);
+    } else {
+      throw new Error('Unknown email event routing key');
     }
   }
 
-  private async consumeUserLifecycleEmail(message: ConsumeMessage | null): Promise<void> {
-    if (!message || !this.channel) {
-      return;
-    }
-
-    try {
-      const payload = unwrapEventData(
-        JSON.parse(message.content.toString()) as UserLifecycleEventPayload,
+  private async deliverOnce(
+    queue: string,
+    eventId: string,
+    send: () => Promise<void>,
+  ): Promise<void> {
+    const lease = randomUUID();
+    const claimed = await this.dataSource.query<{ claim_id: string }[]>(
+      `INSERT INTO email_event_delivery (queue_name, event_id, claim_id, claim_expires_at)
+       VALUES ($1, $2, $3, now() + interval '2 minutes')
+       ON CONFLICT (queue_name, event_id) DO UPDATE
+       SET claim_id = excluded.claim_id, claim_expires_at = excluded.claim_expires_at
+       WHERE email_event_delivery.completed_at IS NULL
+         AND email_event_delivery.claim_expires_at <= now()
+       RETURNING claim_id`,
+      [queue, eventId, lease],
+    );
+    if (!claimed.length) {
+      const [known] = await this.dataSource.query<{ completed_at: Date | null }[]>(
+        'SELECT completed_at FROM email_event_delivery WHERE queue_name = $1 AND event_id = $2',
+        [queue, eventId],
       );
-      await this.emailService.sendUserLifecycleEmail(payload);
-      this.channel.ack(message);
-    } catch (error) {
-      this.logger.error('Failed to process user-lifecycle email event', error as Error);
-      this.channel.nack(message, false, false);
+      if (known?.completed_at) return;
+      throw new Error('Email event is already being processed');
     }
+    try {
+      await send();
+    } catch (error) {
+      await this.dataSource.query(
+        `UPDATE email_event_delivery SET claim_expires_at = now()
+         WHERE queue_name = $1 AND event_id = $2 AND claim_id = $3`,
+        [queue, eventId, lease],
+      );
+      throw error;
+    }
+    await this.dataSource.query(
+      `UPDATE email_event_delivery SET completed_at = now()
+       WHERE queue_name = $1 AND event_id = $2 AND claim_id = $3`,
+      [queue, eventId, lease],
+    );
   }
 }

@@ -16,7 +16,6 @@ import {
 } from '@nexhire/shared';
 import { CompanyService } from '../company.service';
 import { CreateCompanyDto } from '../dto/create-company.dto';
-import { CompanyProcessedTrustSignal } from '../entities/company-processed-trust-signal.entity';
 import { CompanyTrustHistory } from '../entities/company-trust-history.entity';
 import {
   CompanyVerificationDocument,
@@ -86,9 +85,16 @@ describe('CompanyService', () => {
     find: jest.fn(),
     save: jest.fn(),
   };
-  const processedTrustSignalRepo = {
-    insert: jest.fn(),
+  const manager = {
+    findOne: jest.fn((_entity, options) => companyRepo.findOne(options)),
+    save: jest.fn((entity, record) =>
+      entity === Company ? companyRepo.save(record) : trustHistoryRepo.save(record),
+    ),
+    query: jest.fn(),
   };
+  Object.assign(companyRepo, {
+    manager: { transaction: (run: (tx: typeof manager) => unknown) => run(manager) },
+  });
   const verificationDocumentRepo = {
     create: jest.fn((entity: Partial<CompanyVerificationDocument>) => entity),
     find: jest.fn(),
@@ -120,10 +126,6 @@ describe('CompanyService', () => {
           useValue: trustHistoryRepo,
         },
         {
-          provide: getRepositoryToken(CompanyProcessedTrustSignal),
-          useValue: processedTrustSignalRepo,
-        },
-        {
           provide: getRepositoryToken(CompanyVerificationDocument),
           useValue: verificationDocumentRepo,
         },
@@ -142,7 +144,7 @@ describe('CompanyService', () => {
     jest.clearAllMocks();
     companyEventPublisher.publishPostingSnapshotChanged.mockResolvedValue(undefined);
     trustHistoryRepo.save.mockResolvedValue(undefined);
-    processedTrustSignalRepo.insert.mockResolvedValue(undefined);
+    manager.query.mockResolvedValue([{ id: 'processed-signal' }]);
     verificationDocumentRepo.save.mockImplementation((entity) =>
       Promise.resolve({
         id: '00000000-0000-4000-8000-000000000077',
@@ -212,6 +214,7 @@ describe('CompanyService', () => {
         companyStatus: CompanyStatus.PENDING,
         companyTrustLevel: CompanyTrustLevel.MEDIUM,
       }),
+      manager,
     );
     expect(companyEventPublisher.publishCompanyReviewRequired).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -219,6 +222,7 @@ describe('CompanyService', () => {
         ownerUserId: mockUserId,
         companyStatus: CompanyStatus.PENDING,
       }),
+      manager,
     );
   });
 
@@ -415,6 +419,7 @@ describe('CompanyService', () => {
         companyStatus: CompanyStatus.APPROVED,
         previousCompanyStatus: CompanyStatus.APPROVED,
       }),
+      manager,
     );
   });
 
@@ -486,6 +491,7 @@ describe('CompanyService', () => {
         companyLogoDocumentId: '00000000-0000-4000-8000-000000000099',
         companyStatus: CompanyStatus.APPROVED,
       }),
+      manager,
     );
   });
 
@@ -843,6 +849,7 @@ describe('CompanyService', () => {
         companyStatus: CompanyStatus.PENDING,
         previousCompanyStatus: CompanyStatus.REJECTED,
       }),
+      manager,
     );
     expect(companyEventPublisher.publishCompanyReviewRequired).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -850,6 +857,7 @@ describe('CompanyService', () => {
         companyStatus: CompanyStatus.PENDING,
         previousCompanyStatus: CompanyStatus.REJECTED,
       }),
+      manager,
     );
   });
 
@@ -937,6 +945,7 @@ describe('CompanyService', () => {
       expect.objectContaining({
         companyTrustLevel: CompanyTrustLevel.HIGH,
       }),
+      manager,
     );
     expect(trustHistoryRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1013,7 +1022,7 @@ describe('CompanyService', () => {
       approvedLowRiskCount: 4,
     });
     companyRepo.findOne.mockResolvedValueOnce(company);
-    processedTrustSignalRepo.insert.mockRejectedValueOnce({ code: '23505' });
+    manager.query.mockResolvedValueOnce([]);
 
     await service.recordTrustSignal({
       companyId: mockCompanyId,

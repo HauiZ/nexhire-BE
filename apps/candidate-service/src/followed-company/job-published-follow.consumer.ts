@@ -1,3 +1,4 @@
+import { createRabbitMqChannel, retryOrRequeue, setupReliableQueue } from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EVENTS, QUEUES } from '@nexhire/shared';
@@ -17,6 +18,7 @@ export class JobPublishedFollowConsumer implements OnModuleInit, OnModuleDestroy
   private readonly logger = new Logger(JobPublishedFollowConsumer.name);
   private connection?: AmqpConnectionManager;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -32,21 +34,20 @@ export class JobPublishedFollowConsumer implements OnModuleInit, OnModuleDestroy
       return;
     }
 
+    this.retryRoute = { exchange, queueName: QUEUES.CANDIDATE_JOB_PUBLISHED_FOLLOW };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(QUEUES.CANDIDATE_JOB_PUBLISHED_FOLLOW, { durable: true });
-        await channel.bindQueue(
-          QUEUES.CANDIDATE_JOB_PUBLISHED_FOLLOW,
+        await setupReliableQueue(channel, {
           exchange,
-          EVENTS.JOB_PUBLISHED,
-        );
+          queueName: QUEUES.CANDIDATE_JOB_PUBLISHED_FOLLOW,
+          bindingKeys: [EVENTS.JOB_PUBLISHED],
+        });
         await channel.consume(QUEUES.CANDIDATE_JOB_PUBLISHED_FOLLOW, (message) =>
           this.consume(message),
         );
@@ -70,7 +71,11 @@ export class JobPublishedFollowConsumer implements OnModuleInit, OnModuleDestroy
       this.channel.ack(message);
     } catch (error) {
       this.logger.error('Failed to process followed company job event', error as Error);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 

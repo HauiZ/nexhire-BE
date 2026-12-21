@@ -563,13 +563,26 @@ async function submitJob(job: JobResponse, expectedStatus: string): Promise<JobR
     return null;
   }
 
-  if (response.data.status === expectedStatus && response.data.moderation?.decision) {
-    pass(`moderation mapped job to ${expectedStatus}`);
-    return response.data;
+  if (response.data.status !== expectedStatus || response.data.moderation !== undefined) {
+    fail(
+      `submit response did not expose the expected recruiter status ${expectedStatus}`,
+      response.raw,
+    );
+    return null;
   }
 
-  fail(`submit response did not map to ${expectedStatus}`, response.raw);
-  return null;
+  const adminDetail = await request<JobResponse>('GET', `/admin/jobs/${job.id}`, adminHeaders());
+  if (
+    !expectStatus(adminDetail.status, 200, 'read internal moderation as admin', adminDetail.raw)
+  ) {
+    return null;
+  }
+  if (adminDetail.data.moderation?.decision !== expectedStatus) {
+    fail(`admin moderation decision did not map to ${expectedStatus}`, adminDetail.raw);
+    return null;
+  }
+  pass(`moderation mapped job to ${expectedStatus}`);
+  return adminDetail.data;
 }
 
 async function verifyReviewQueue(jobId: string): Promise<void> {

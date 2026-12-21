@@ -1,40 +1,28 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventPublisher } from '@nexhire/infra';
+import { Injectable } from '@nestjs/common';
+import { enqueueDomainEvent } from '@nexhire/infra';
 import { createEventEnvelope, EVENTS } from '@nexhire/shared';
+import { EntityManager } from 'typeorm';
 
 export interface CvUploadedPayload {
   candidateId: string;
   candidateUserId: string;
   candidateCvId: string;
   documentId: string;
-  documentUrl: string;
   context: 'PROFILE_UPDATE' | 'MATCHING_APPLICATION';
   uploadedAt: string;
 }
 
 @Injectable()
 export class CvEventPublisher {
-  private readonly logger = new Logger(CvEventPublisher.name);
-
-  constructor(private readonly eventPublisher: EventPublisher) {}
-
-  async publishCvUploaded(payload: CvUploadedPayload): Promise<void> {
-    await this.eventPublisher
-      .publish(
-        EVENTS.CV_UPLOADED,
-        createEventEnvelope({
-          eventType: EVENTS.CV_UPLOADED,
-          producer: 'candidate-service',
-          data: payload,
-        }),
-      )
-      .catch((error: unknown) => {
-        this.logger.error(
-          `Failed to publish CV uploaded event candidateCvId=${payload.candidateCvId}: ${
-            (error as Error).message
-          }`,
-        );
-        throw error;
-      });
+  async publishCvUploaded(payload: CvUploadedPayload, manager: EntityManager): Promise<void> {
+    await enqueueDomainEvent(
+      manager,
+      EVENTS.CV_UPLOADED,
+      createEventEnvelope({
+        eventType: EVENTS.CV_UPLOADED,
+        producer: 'candidate-service',
+        data: payload,
+      }),
+    );
   }
 }

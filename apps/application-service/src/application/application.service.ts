@@ -1,3 +1,4 @@
+import { acceptSnapshot } from '@nexhire/infra';
 import {
   BadRequestException,
   ConflictException,
@@ -19,7 +20,7 @@ import {
   UserRole,
   isUnavailableMatchScore,
 } from '@nexhire/shared';
-import { Brackets, In, Repository } from 'typeorm';
+import { Brackets, EntityManager, In, Repository } from 'typeorm';
 import {
   ApplicationInternalClientService,
   CandidateMatchingSnapshot,
@@ -256,72 +257,84 @@ export class ApplicationService {
     }
 
     const now = new Date();
-    const application = await this.applicationRepo.save(
-      this.applicationRepo.create({
-        jobId: job.id,
-        jobTitle: job.title,
-        companyId: job.companyId,
-        companyName: job.companyName,
-        companyLogoUrl: job.companyLogoUrl,
-        companyLogoDocumentId: job.companyLogoDocumentId,
-        candidateId: candidate.candidateId,
-        candidateUserId: candidate.candidateUserId,
-        candidateFullName: candidate.fullName,
-        candidateEmail: candidate.email,
-        candidatePhone: candidate.phone,
-        candidateAvatarDocumentId: candidate.avatarDocumentId,
-        candidateCvId: candidate.candidateCvId,
-        cvDocumentId: candidate.cvDocumentId,
-        cvTitle: candidate.cvTitle,
-        cvFileName: cvDocument.fileName,
-        cvMimeType: cvDocument.mimeType,
-        cvSize: cvDocument.size,
-        cvParseStatus: candidate.cvParseStatus,
-        coverLetter: dto.coverLetter?.trim() || null,
-        status: ApplicationStage.SUBMITTED,
-        statusNote: null,
-        currentProgressStep: null,
-        matchScore: null,
-        matchLevel: null,
-        autoMatchRequested: true,
-        submittedAt: now,
-        withdrawnAt: null,
-        decidedAt: null,
-        cancelledAt: null,
-        firstCvReceivedAt: null,
-        firstCvViewedAt: null,
-      }),
-    );
-    await this.recordProgressEventOnce(
-      application,
-      ApplicationProgressStep.CV_SUBMITTED,
-      ApplicationProgressActorType.CANDIDATE,
-      user.id,
-      now,
-    );
-    await this.recordProgressEventOnce(
-      application,
-      ApplicationProgressStep.CV_RECEIVED,
-      ApplicationProgressActorType.SYSTEM,
-      null,
-      now,
-    );
+    const application = await this.applicationRepo.manager.transaction(async (manager) => {
+      const application = await manager.save(
+        this.applicationRepo.create({
+          jobId: job.id,
+          jobTitle: job.title,
+          companyId: job.companyId,
+          companyName: job.companyName,
+          companyLogoUrl: job.companyLogoUrl,
+          companyLogoDocumentId: job.companyLogoDocumentId,
+          candidateId: candidate.candidateId,
+          candidateUserId: candidate.candidateUserId,
+          candidateFullName: candidate.fullName,
+          candidateEmail: candidate.email,
+          candidatePhone: candidate.phone,
+          candidateAvatarDocumentId: candidate.avatarDocumentId,
+          candidateCvId: candidate.candidateCvId,
+          cvDocumentId: candidate.cvDocumentId,
+          cvTitle: candidate.cvTitle,
+          cvFileName: cvDocument.fileName,
+          cvMimeType: cvDocument.mimeType,
+          cvSize: cvDocument.size,
+          cvParseStatus: candidate.cvParseStatus,
+          coverLetter: dto.coverLetter?.trim() || null,
+          status: ApplicationStage.SUBMITTED,
+          statusNote: null,
+          currentProgressStep: null,
+          matchScore: null,
+          matchLevel: null,
+          autoMatchRequested: true,
+          submittedAt: now,
+          withdrawnAt: null,
+          decidedAt: null,
+          cancelledAt: null,
+          firstCvReceivedAt: null,
+          firstCvViewedAt: null,
+        }),
+      );
+      await this.recordProgressEventOnce(
+        application,
+        ApplicationProgressStep.CV_SUBMITTED,
+        ApplicationProgressActorType.CANDIDATE,
+        user.id,
+        now,
+        null,
+        null,
+        manager,
+      );
+      await this.recordProgressEventOnce(
+        application,
+        ApplicationProgressStep.CV_RECEIVED,
+        ApplicationProgressActorType.SYSTEM,
+        null,
+        now,
+        null,
+        null,
+        manager,
+      );
 
-    await this.applicationEventPublisher.publishApplicationSubmitted({
-      applicationId: application.id,
-      jobId: application.jobId,
-      jobTitle: application.jobTitle,
-      candidateId: application.candidateId,
-      candidateUserId: application.candidateUserId,
-      candidateCvId: application.candidateCvId,
-      cvDocumentId: application.cvDocumentId,
-      candidateFullName: application.candidateFullName,
-      candidateAvatarDocumentId: application.candidateAvatarDocumentId,
-      companyId: application.companyId,
-      companyName: application.companyName,
-      companyLogoUrl: application.companyLogoUrl,
-      companyLogoDocumentId: application.companyLogoDocumentId,
-      submittedAt: application.submittedAt.toISOString(),
+      await this.applicationEventPublisher.publishApplicationSubmitted(
+        {
+          applicationId: application.id,
+          jobId: application.jobId,
+          jobTitle: application.jobTitle,
+          candidateId: application.candidateId,
+          candidateUserId: application.candidateUserId,
+          candidateCvId: application.candidateCvId,
+          cvDocumentId: application.cvDocumentId,
+          candidateFullName: application.candidateFullName,
+          candidateAvatarDocumentId: application.candidateAvatarDocumentId,
+          companyId: application.companyId,
+          companyName: application.companyName,
+          companyLogoUrl: application.companyLogoUrl,
+          companyLogoDocumentId: application.companyLogoDocumentId,
+          submittedAt: application.submittedAt.toISOString(),
+        },
+        manager,
+      );
+      return application;
     });
     this.logger.log(
       `Application submitted applicationId=${application.id} jobId=${application.jobId} candidateUserId=${application.candidateUserId}`,
@@ -529,9 +542,10 @@ export class ApplicationService {
         triggeredApplicationIds.push(app.id);
       } catch (error) {
         const response = error instanceof HttpException ? error.getResponse() : undefined;
-        const upstream = response && typeof response === 'object'
-          ? this.unwrapErrorBody(response as Record<string, unknown>)
-          : undefined;
+        const upstream =
+          response && typeof response === 'object'
+            ? this.unwrapErrorBody(response as Record<string, unknown>)
+            : undefined;
         this.logger.warn(
           `Sync matching skipped for applicationId=${app.id}: ${error instanceof HttpException ? `HTTP ${error.getStatus()} ` : ''}${upstream?.code ?? (error as Error).message}`,
         );
@@ -763,11 +777,7 @@ export class ApplicationService {
   ): Record<string, unknown> | null {
     if (!snapshot || typeof snapshot !== 'object') return null;
     const record = snapshot as Record<string, unknown>;
-    if (
-      record.resultId === resultId &&
-      record.locales &&
-      typeof record.locales === 'object'
-    ) {
+    if (record.resultId === resultId && record.locales && typeof record.locales === 'object') {
       const entry = (record.locales as Record<string, unknown>)[locale];
       if (
         entry &&
@@ -978,17 +988,21 @@ export class ApplicationService {
     application.statusNote = dto.note?.trim() || null;
     const decidedAt = new Date();
     application.decidedAt = decidedAt;
-    const saved = await this.applicationRepo.save(application);
-    await this.publishStageChanged(saved, previousStatus);
-    await this.recordProgressEventOnce(
-      saved,
-      ApplicationProgressStep.RESPONDED,
-      ApplicationProgressActorType.RECRUITER,
-      user.id,
-      decidedAt,
-      saved.statusNote,
-      { status: saved.status },
-    );
+    const saved = await this.applicationRepo.manager.transaction(async (manager) => {
+      const saved = await manager.save(application);
+      await this.publishStageChanged(saved, previousStatus, manager);
+      await this.recordProgressEventOnce(
+        saved,
+        ApplicationProgressStep.RESPONDED,
+        ApplicationProgressActorType.RECRUITER,
+        user.id,
+        decidedAt,
+        saved.statusNote,
+        { status: saved.status },
+        manager,
+      );
+      return saved;
+    });
     this.logger.log(
       `Application stage changed applicationId=${saved.id} ${previousStatus}->${saved.status} recruiterUserId=${user.id}`,
     );
@@ -1004,37 +1018,48 @@ export class ApplicationService {
     const application = await this.findCompanyApplication(user, id);
     const download = await this.getCvDownload(application);
     const now = new Date();
-    await this.recordProgressEventOnce(
-      application,
-      ApplicationProgressStep.CV_RECEIVED,
-      ApplicationProgressActorType.SYSTEM,
-      null,
-      now,
-    );
-    const cvViewedCreated = await this.recordProgressEventOnce(
-      application,
-      ApplicationProgressStep.CV_VIEWED,
-      ApplicationProgressActorType.RECRUITER,
-      user.id,
-      now,
-    );
-    if (cvViewedCreated) {
-      await this.applicationEventPublisher.publishApplicationCvViewed({
-        applicationId: application.id,
-        jobId: application.jobId,
-        jobTitle: application.jobTitle,
-        companyId: application.companyId,
-        companyName: application.companyName,
-        companyLogoUrl: application.companyLogoUrl,
-        companyLogoDocumentId: application.companyLogoDocumentId,
-        candidateId: application.candidateId,
-        candidateUserId: application.candidateUserId,
-        candidateFullName: application.candidateFullName,
-        candidateAvatarDocumentId: application.candidateAvatarDocumentId,
-        viewedByUserId: user.id,
-        viewedAt: now.toISOString(),
-      });
-    }
+    await this.applicationRepo.manager.transaction(async (manager) => {
+      await this.recordProgressEventOnce(
+        application,
+        ApplicationProgressStep.CV_RECEIVED,
+        ApplicationProgressActorType.SYSTEM,
+        null,
+        now,
+        null,
+        null,
+        manager,
+      );
+      const cvViewedCreated = await this.recordProgressEventOnce(
+        application,
+        ApplicationProgressStep.CV_VIEWED,
+        ApplicationProgressActorType.RECRUITER,
+        user.id,
+        now,
+        null,
+        null,
+        manager,
+      );
+      if (cvViewedCreated) {
+        await this.applicationEventPublisher.publishApplicationCvViewed(
+          {
+            applicationId: application.id,
+            jobId: application.jobId,
+            jobTitle: application.jobTitle,
+            companyId: application.companyId,
+            companyName: application.companyName,
+            companyLogoUrl: application.companyLogoUrl,
+            companyLogoDocumentId: application.companyLogoDocumentId,
+            candidateId: application.candidateId,
+            candidateUserId: application.candidateUserId,
+            candidateFullName: application.candidateFullName,
+            candidateAvatarDocumentId: application.candidateAvatarDocumentId,
+            viewedByUserId: user.id,
+            viewedAt: now.toISOString(),
+          },
+          manager,
+        );
+      }
+    });
     return download;
   }
 
@@ -1055,17 +1080,20 @@ export class ApplicationService {
       application.statusNote = payload.reason?.trim() || 'Job was closed';
       const cancelledAt = new Date();
       application.cancelledAt = cancelledAt;
-      const saved = await this.applicationRepo.save(application);
-      await this.publishStageChanged(saved, previousStatus);
-      await this.recordProgressEventOnce(
-        saved,
-        ApplicationProgressStep.CANCELLED,
-        ApplicationProgressActorType.SYSTEM,
-        null,
-        cancelledAt,
-        saved.statusNote,
-        { jobId: payload.jobId },
-      );
+      await this.applicationRepo.manager.transaction(async (manager) => {
+        const saved = await manager.save(application);
+        await this.publishStageChanged(saved, previousStatus, manager);
+        await this.recordProgressEventOnce(
+          saved,
+          ApplicationProgressStep.CANCELLED,
+          ApplicationProgressActorType.SYSTEM,
+          null,
+          cancelledAt,
+          saved.statusNote,
+          { jobId: payload.jobId },
+          manager,
+        );
+      });
     }
     this.logger.log(
       `Job closed event processed jobId=${payload.jobId} cancelledApplications=${applications.length}`,
@@ -1075,15 +1103,31 @@ export class ApplicationService {
   async syncCandidateProfileSnapshot(
     payload: CandidateProfileSnapshotChangedPayload,
   ): Promise<void> {
-    const result = await this.applicationRepo.update(
-      { candidateUserId: payload.candidateUserId },
-      {
-        candidateFullName: payload.fullName ?? null,
-        candidateEmail: payload.email ?? null,
-        candidatePhone: payload.phone ?? null,
-        candidateAvatarDocumentId: payload.avatarDocumentId ?? null,
-      },
-    );
+    const update = (repo: Repository<Application>) =>
+      repo.update(
+        { candidateUserId: payload.candidateUserId },
+        {
+          candidateFullName: payload.fullName ?? null,
+          candidateEmail: payload.email ?? null,
+          candidatePhone: payload.phone ?? null,
+          candidateAvatarDocumentId: payload.avatarDocumentId ?? null,
+        },
+      );
+    const changedAt = payload.changedAt;
+    const result = changedAt
+      ? await this.applicationRepo.manager.transaction(async (manager) => {
+          if (
+            await acceptSnapshot(
+              manager,
+              'candidate.profile-snapshot-changed',
+              payload.candidateUserId,
+              changedAt,
+            )
+          ) {
+            return update(manager.getRepository(Application));
+          }
+        })
+      : await update(this.applicationRepo);
     this.logger.log(
       `Candidate application snapshot synced candidateUserId=${payload.candidateUserId} affected=${result?.affected ?? 0}`,
     );
@@ -1183,7 +1227,9 @@ export class ApplicationService {
           parsedResult.candidateCvId !== application.candidateCvId ||
           parsedResult.documentId !== application.cvDocumentId
         ) {
-          throw new ConflictException('Parsed CV result does not match the document on the application');
+          throw new ConflictException(
+            'Parsed CV result does not match the document on the application',
+          );
         }
         return this.createMatchRequestForApplication(
           application,
@@ -1315,24 +1361,28 @@ export class ApplicationService {
   private async publishStageChanged(
     application: Application,
     previousStatus: ApplicationStage,
+    manager: EntityManager,
   ): Promise<void> {
-    await this.applicationEventPublisher.publishApplicationStageChanged({
-      applicationId: application.id,
-      jobId: application.jobId,
-      jobTitle: application.jobTitle,
-      companyId: application.companyId,
-      companyName: application.companyName,
-      companyLogoUrl: application.companyLogoUrl,
-      companyLogoDocumentId: application.companyLogoDocumentId,
-      candidateId: application.candidateId,
-      candidateUserId: application.candidateUserId,
-      candidateFullName: application.candidateFullName,
-      candidateAvatarDocumentId: application.candidateAvatarDocumentId,
-      previousStatus,
-      status: application.status,
-      note: application.statusNote,
-      changedAt: new Date().toISOString(),
-    });
+    await this.applicationEventPublisher.publishApplicationStageChanged(
+      {
+        applicationId: application.id,
+        jobId: application.jobId,
+        jobTitle: application.jobTitle,
+        companyId: application.companyId,
+        companyName: application.companyName,
+        companyLogoUrl: application.companyLogoUrl,
+        companyLogoDocumentId: application.companyLogoDocumentId,
+        candidateId: application.candidateId,
+        candidateUserId: application.candidateUserId,
+        candidateFullName: application.candidateFullName,
+        candidateAvatarDocumentId: application.candidateAvatarDocumentId,
+        previousStatus,
+        status: application.status,
+        note: application.statusNote,
+        changedAt: new Date().toISOString(),
+      },
+      manager,
+    );
   }
 
   private assertCandidate(user: AuthUser): void {
@@ -1387,14 +1437,17 @@ export class ApplicationService {
     occurredAt: Date,
     note: string | null = null,
     metadata: Record<string, unknown> | null = null,
+    manager?: EntityManager,
   ): Promise<boolean> {
-    const existing = await this.progressEventRepo.findOne({
+    const progressRepo = manager?.getRepository(ApplicationProgressEvent) ?? this.progressEventRepo;
+    const appRepo = manager?.getRepository(Application) ?? this.applicationRepo;
+    const existing = await progressRepo.findOne({
       where: { applicationId: application.id, step },
     });
     let created = false;
     if (!existing) {
-      await this.progressEventRepo.save(
-        this.progressEventRepo.create({
+      await progressRepo.save(
+        progressRepo.create({
           applicationId: application.id,
           step,
           title: this.progressTitle(step),
@@ -1426,7 +1479,7 @@ export class ApplicationService {
       changed = true;
     }
     if (changed) {
-      await this.applicationRepo.save(application);
+      await appRepo.save(application);
     }
     return created;
   }

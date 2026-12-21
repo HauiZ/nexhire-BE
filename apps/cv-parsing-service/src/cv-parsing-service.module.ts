@@ -7,6 +7,7 @@ import {
   buildTypeOrmOptions,
   databaseConfigFor,
   EventBusModule,
+  OutboxRelay,
   rabbitmqConfig,
   redisConfig,
 } from '@nexhire/infra';
@@ -41,6 +42,7 @@ import { TemplateDesignModule } from './template-design/template-design.module';
     TemplateDesignModule,
   ],
   providers: [
+    OutboxRelay,
     { provide: APP_GUARD, useClass: InternalAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

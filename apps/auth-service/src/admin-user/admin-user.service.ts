@@ -218,7 +218,7 @@ export class AdminUserService {
       });
     }
 
-    const { saved, previousStatus, now } = await this.userRepo.manager.transaction(async (manager) => {
+    const saved = await this.userRepo.manager.transaction(async (manager) => {
       const repo = manager.getRepository(User);
       // Serialize simultaneous status changes for the same account.
       const locked = await repo.findOne({
@@ -226,7 +226,10 @@ export class AdminUserService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!locked) {
-        throw new NotFoundException({ code: ERROR_CODES.AUTH.USER_NOT_FOUND, message: 'User not found' });
+        throw new NotFoundException({
+          code: ERROR_CODES.AUTH.USER_NOT_FOUND,
+          message: 'User not found',
+        });
       }
       const user = await this.findUser(id, repo);
       const now = new Date();
@@ -249,6 +252,23 @@ export class AdminUserService {
       }
 
       const saved = await repo.save(user);
+      await this.adminUserEventPublisher.publishUserLifecycleChanged(
+        {
+          userId: saved.id,
+          email: saved.email,
+          fullName: saved.fullName,
+          roles:
+            saved.userRoles
+              ?.map((userRole) => userRole.role?.name)
+              .filter((role): role is UserRole => Boolean(role)) ?? [],
+          previousStatus,
+          status: saved.status,
+          reason: saved.statusReason,
+          changedByUserId: admin.id,
+          changedAt: saved.statusChangedAt?.toISOString() ?? now.toISOString(),
+        },
+        manager,
+      );
       try {
         await this.tokenService.revokeAccountSessions(
           id,
@@ -257,21 +277,7 @@ export class AdminUserService {
       } catch {
         throw new ServiceUnavailableException('Could not update account sessions');
       }
-      return { saved, previousStatus, now };
-    });
-    await this.adminUserEventPublisher.publishUserLifecycleChanged({
-      userId: saved.id,
-      email: saved.email,
-      fullName: saved.fullName,
-      roles:
-        saved.userRoles
-          ?.map((userRole) => userRole.role?.name)
-          .filter((role): role is UserRole => Boolean(role)) ?? [],
-      previousStatus,
-      status: saved.status,
-      reason: saved.statusReason,
-      changedByUserId: admin.id,
-      changedAt: saved.statusChangedAt?.toISOString() ?? now.toISOString(),
+      return saved;
     });
     this.logger.log(`Admin changed user status userId=${id} status=${status} adminId=${admin.id}`);
     const companyLink = await this.recruiterCompanyLinkRepo.findOne({

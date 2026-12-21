@@ -1,8 +1,9 @@
+import { createRabbitMqChannel, retryOrRequeue, setupReliableQueue } from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EVENTS } from '@nexhire/shared';
 import { ChannelWrapper, connect } from 'amqp-connection-manager';
-import { Channel, ConsumeMessage } from 'amqplib';
+import { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import {
   ApplicationService,
   CandidateProfileSnapshotChangedPayload,
@@ -14,6 +15,7 @@ export class JobLifecycleEventsConsumer implements OnModuleInit, OnModuleDestroy
   private readonly logger = new Logger(JobLifecycleEventsConsumer.name);
   private connection?: ReturnType<typeof connect>;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -32,18 +34,23 @@ export class JobLifecycleEventsConsumer implements OnModuleInit, OnModuleDestroy
       return;
     }
 
+    this.retryRoute = { exchange, queueName: queueName };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
-    this.channel = this.connection.createChannel({
-      setup: async (channel: Channel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.JOB_UNPUBLISHED);
-        await channel.bindQueue(queueName, exchange, EVENTS.JOB_CLOSED);
-        await channel.bindQueue(queueName, exchange, EVENTS.CANDIDATE_PROFILE_SNAPSHOT_CHANGED);
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
+      setup: async (channel: ConfirmChannel) => {
+        await setupReliableQueue(channel, {
+          exchange,
+          queueName: queueName,
+          bindingKeys: [
+            EVENTS.JOB_UNPUBLISHED,
+            EVENTS.JOB_CLOSED,
+            EVENTS.CANDIDATE_PROFILE_SNAPSHOT_CHANGED,
+          ],
+        });
         await channel.consume(queueName, (message) => this.consume(message), { noAck: false });
       },
     });
@@ -73,7 +80,11 @@ export class JobLifecycleEventsConsumer implements OnModuleInit, OnModuleDestroy
       this.channel.ack(message);
     } catch (error) {
       this.logger.error(`Failed to process job lifecycle event: ${(error as Error).message}`);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 

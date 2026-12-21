@@ -6,6 +6,7 @@ import {
   buildTypeOrmOptions,
   databaseConfigFor,
   EventBusModule,
+  OutboxRelay,
   rabbitmqConfig,
   redisConfig,
   RedisModule,
@@ -37,6 +38,7 @@ import { HealthModule } from './health/health.module';
     HrAccountModule,
   ],
   providers: [
+    OutboxRelay,
     { provide: APP_GUARD, useClass: InternalAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

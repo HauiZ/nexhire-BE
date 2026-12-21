@@ -166,19 +166,32 @@ export class CvService {
     context: 'PROFILE_UPDATE' | 'MATCHING_APPLICATION',
     forSubmittedApplication = false,
   ): Promise<CandidateCvResponseDto> {
-    const result = await this.cvRepo.update(
-      {
-        id: cv.id,
-        candidateId: cv.candidateId,
-        ...(!forSubmittedApplication ? { deletedAt: IsNull() } : {}),
-        documentDeletedAt: IsNull(),
-        parseStatus: cv.parseStatus,
-      },
-      {
-        parseStatus: CandidateCvParseStatus.PARSING,
-        parsedAt: null,
-      },
-    );
+    const result = await this.dataSource.transaction(async (manager) => {
+      const result = await manager.getRepository(CandidateCv).update(
+        {
+          id: cv.id,
+          candidateId: cv.candidateId,
+          ...(!forSubmittedApplication ? { deletedAt: IsNull() } : {}),
+          documentDeletedAt: IsNull(),
+          parseStatus: cv.parseStatus,
+        },
+        { parseStatus: CandidateCvParseStatus.PARSING, parsedAt: null },
+      );
+      if (result.affected) {
+        await this.cvEventPublisher.publishCvUploaded(
+          {
+            candidateId: cv.candidateId,
+            candidateUserId: user.id,
+            candidateCvId: cv.id,
+            documentId: cv.documentId,
+            context,
+            uploadedAt: new Date().toISOString(),
+          },
+          manager,
+        );
+      }
+      return result;
+    });
     if (result.affected === 0) {
       const latest = forSubmittedApplication
         ? await this.findSubmittedCv(cv.candidateId, cv.id)
@@ -186,15 +199,9 @@ export class CvService {
       return this.mapCv(latest);
     }
 
-    return this.triggerParse(
-      user,
-      cv.candidateId,
-      {
-        ...cv,
-        parseStatus: CandidateCvParseStatus.PARSING,
-        parsedAt: null,
-      },
-      context,
+    const latest = await this.cvRepo.findOne({ where: { id: cv.id } });
+    return this.mapCv(
+      latest ?? { ...cv, parseStatus: CandidateCvParseStatus.PARSING, parsedAt: null },
     );
   }
 
@@ -300,42 +307,6 @@ export class CvService {
     }
     const trimmedFileName = fileName.trim();
     return trimmedFileName || null;
-  }
-
-  private async triggerParse(
-    user: AuthUser,
-    candidateId: string,
-    cv: CandidateCv,
-    context: 'PROFILE_UPDATE' | 'MATCHING_APPLICATION' = 'PROFILE_UPDATE',
-  ): Promise<CandidateCvResponseDto> {
-    try {
-      const documentDownload = await this.documentClientService.createDownloadUrl(cv.documentId);
-      await this.cvEventPublisher.publishCvUploaded({
-        candidateId,
-        candidateUserId: user.id,
-        candidateCvId: cv.id,
-        documentId: cv.documentId,
-        documentUrl: documentDownload.url,
-        context,
-        uploadedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      await this.cvRepo.update(cv.id, {
-        parseStatus: CandidateCvParseStatus.FAILED,
-        parsedAt: null,
-      });
-      this.logger.error(
-        `Failed to trigger CV parsing for candidateCvId=${cv.id}: ${(error as Error).message}`,
-      );
-      return this.mapCv({
-        ...cv,
-        parseStatus: CandidateCvParseStatus.FAILED,
-        parsedAt: null,
-      });
-    }
-
-    const latestCv = await this.cvRepo.findOne({ where: { id: cv.id } });
-    return this.mapCv(latestCv ?? cv);
   }
 
   private assertUploadedFile(file: CandidateUploadedFile): void {

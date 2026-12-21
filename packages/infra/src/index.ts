@@ -12,7 +12,11 @@ export * from './redis/redis.module';
 // ── messaging (RabbitMQ event bus) ──
 export * from './messaging/event-publisher.service';
 export * from './messaging/event-bus.module';
+export * from './messaging/rabbitmq-channel';
+export * from './messaging/event-checkpoint';
 export * from './messaging/rabbitmq-reliability';
+export * from './messaging/outbox-relay.service';
+export * from './messaging/transactional-outbox';
 
 // ── storage (MinIO) ──
 export * from './storage/storage.service';

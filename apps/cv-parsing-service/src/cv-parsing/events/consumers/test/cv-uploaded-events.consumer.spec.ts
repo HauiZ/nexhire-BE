@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { ConsumeMessage } from 'amqplib';
 import { CvUploadedEventsConsumer } from '../cv-uploaded-events.consumer';
 import { CvParsingService } from '../../../cv-parsing.service';
+import { TemplateDesignDocumentClient } from '../../../../template-design/document-client/document-client.service';
 import { ProviderConfigurationException } from '../../../../openai/provider-configuration.exception';
 
 describe('CvUploadedEventsConsumer failure routing', () => {
@@ -24,6 +25,9 @@ describe('CvUploadedEventsConsumer failure routing', () => {
     const consumer = new CvUploadedEventsConsumer(
       {} as ConfigService,
       { processUploadedCv } as unknown as CvParsingService,
+      {
+        createDownloadUrl: jest.fn().mockResolvedValue(payload.documentUrl),
+      } as unknown as TemplateDesignDocumentClient,
     );
     Object.assign(consumer, { channel, exchange: 'events', queueName: 'cv-uploaded' });
     const message = {
@@ -49,7 +53,7 @@ describe('CvUploadedEventsConsumer failure routing', () => {
     );
     expect(processUploadedCv).toHaveBeenCalledTimes(1);
     expect(channel.publish).toHaveBeenCalledWith(
-      'events.dlx',
+      'events.cv-uploaded.dlx',
       'cv.uploaded',
       message.content,
       expect.objectContaining({
@@ -73,7 +77,7 @@ describe('CvUploadedEventsConsumer failure routing', () => {
   it('preserves delayed retry for transient failures', async () => {
     const { channel } = await deliver(new ServiceUnavailableException('temporary'));
     expect(channel.publish).toHaveBeenCalledWith(
-      'events.retry',
+      'events.cv-uploaded.retry',
       'cv.uploaded',
       expect.any(Buffer),
       expect.objectContaining({ headers: expect.objectContaining({ 'x-retry-count': 2 }) }),
@@ -83,7 +87,7 @@ describe('CvUploadedEventsConsumer failure routing', () => {
   it('preserves retry exhaustion for transient failures', async () => {
     const { channel } = await deliver(new ServiceUnavailableException('temporary'), false, 3);
     expect(channel.publish).toHaveBeenCalledWith(
-      'events.dlx',
+      'events.cv-uploaded.dlx',
       'cv.uploaded',
       expect.any(Buffer),
       expect.objectContaining({

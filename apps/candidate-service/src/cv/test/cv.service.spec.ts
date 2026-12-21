@@ -182,8 +182,8 @@ describe('CvService', () => {
         candidateUserId: 'user-1',
         candidateCvId: 'cv-1',
         documentId: 'document-1',
-        documentUrl: 'https://storage.local/download/cv.pdf',
       }),
+      expect.objectContaining({ getRepository: expect.any(Function) }),
     );
     expect(result.parseStatus).toBe(CandidateCvParseStatus.PARSING);
   });
@@ -215,6 +215,7 @@ describe('CvService', () => {
         candidateCvId: 'cv-1',
         context: 'PROFILE_UPDATE',
       }),
+      expect.objectContaining({ getRepository: expect.any(Function) }),
     );
     expect(result.parseStatus).toBe(CandidateCvParseStatus.PARSING);
   });
@@ -255,34 +256,46 @@ describe('CvService', () => {
         candidateCvId: 'cv-1',
         documentId: 'document-1',
       }),
+      expect.objectContaining({ getRepository: expect.any(Function) }),
     );
     expect(result.parseStatus).toBe(CandidateCvParseStatus.PARSING);
   });
 
-  it.each([1, 0])('retries a removed CV only when its document has %i active applications', async (activeCount) => {
-    cvRepo.findOne.mockResolvedValueOnce({
-      id: 'cv-1',
-      candidateId: 'candidate-1',
-      documentId: 'document-1',
-      parseStatus: CandidateCvParseStatus.FAILED,
-      deletedAt: new Date(),
-    } as CandidateCv);
-    applicationClientService.getCvDocumentRetention.mockResolvedValue({
-      activeApplicationCount: activeCount,
-    });
+  it.each([1, 0])(
+    'retries a removed CV only when its document has %i active applications',
+    async (activeCount) => {
+      cvRepo.findOne.mockResolvedValueOnce({
+        id: 'cv-1',
+        candidateId: 'candidate-1',
+        documentId: 'document-1',
+        parseStatus: CandidateCvParseStatus.FAILED,
+        deletedAt: new Date(),
+      } as CandidateCv);
+      applicationClientService.getCvDocumentRetention.mockResolvedValue({
+        activeApplicationCount: activeCount,
+      });
 
-    const attempt = service.requestParseForMatching('candidate-1', 'cv-1', 'user-1', false, true, true);
-    if (activeCount === 0) {
-      await expect(attempt).rejects.toMatchObject({ status: 404 });
-      expect(cvEventPublisher.publishCvUploaded).not.toHaveBeenCalled();
-      return;
-    }
+      const attempt = service.requestParseForMatching(
+        'candidate-1',
+        'cv-1',
+        'user-1',
+        false,
+        true,
+        true,
+      );
+      if (activeCount === 0) {
+        await expect(attempt).rejects.toMatchObject({ status: 404 });
+        expect(cvEventPublisher.publishCvUploaded).not.toHaveBeenCalled();
+        return;
+      }
 
-    await expect(attempt).resolves.toMatchObject({ parseStatus: CandidateCvParseStatus.PARSING });
-    expect(cvEventPublisher.publishCvUploaded).toHaveBeenCalledWith(
-      expect.objectContaining({ documentId: 'document-1', context: 'MATCHING_APPLICATION' }),
-    );
-  });
+      await expect(attempt).resolves.toMatchObject({ parseStatus: CandidateCvParseStatus.PARSING });
+      expect(cvEventPublisher.publishCvUploaded).toHaveBeenCalledWith(
+        expect.objectContaining({ documentId: 'document-1', context: 'MATCHING_APPLICATION' }),
+        expect.objectContaining({ getRepository: expect.any(Function) }),
+      );
+    },
+  );
 
   it('allows internal profile-applying parse even when the CV is already marked parsed', async () => {
     cvRepo.findOne.mockResolvedValueOnce({
@@ -326,6 +339,7 @@ describe('CvService', () => {
         candidateCvId: 'cv-1',
         context: 'PROFILE_UPDATE',
       }),
+      expect.objectContaining({ getRepository: expect.any(Function) }),
     );
     expect(result.parseStatus).toBe(CandidateCvParseStatus.PARSING);
   });
@@ -402,7 +416,7 @@ describe('CvService', () => {
         isDefault: false,
         parseStatus: CandidateCvParseStatus.PARSING,
       });
-      expect(documentClientService.createDownloadUrl).toHaveBeenCalledWith(selected.documentId);
+      expect(documentClientService.createDownloadUrl).not.toHaveBeenCalled();
       expect(cvEventPublisher.publishCvUploaded).toHaveBeenCalledWith(
         expect.objectContaining({
           candidateUserId: user.id,
@@ -410,6 +424,7 @@ describe('CvService', () => {
           documentId: selected.documentId,
           context: 'MATCHING_APPLICATION',
         }),
+        expect.objectContaining({ getRepository: expect.any(Function) }),
       );
     });
 

@@ -1,3 +1,9 @@
+import {
+  createRabbitMqChannel,
+  acceptSnapshot,
+  retryOrRequeue,
+  setupReliableQueue,
+} from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -25,6 +31,7 @@ export class CompanyLinkEventsConsumer implements OnModuleInit, OnModuleDestroy 
   private readonly logger = new Logger(CompanyLinkEventsConsumer.name);
   private connection?: AmqpConnectionManager;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -45,17 +52,20 @@ export class CompanyLinkEventsConsumer implements OnModuleInit, OnModuleDestroy 
       return;
     }
 
+    this.retryRoute = { exchange, queueName: queueName };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.COMPANY_POSTING_SNAPSHOT_CHANGED);
+        await setupReliableQueue(channel, {
+          exchange,
+          queueName: queueName,
+          bindingKeys: [EVENTS.COMPANY_POSTING_SNAPSHOT_CHANGED],
+        });
         await channel.consume(queueName, (message) => this.consume(message), { noAck: false });
       },
     });
@@ -85,7 +95,11 @@ export class CompanyLinkEventsConsumer implements OnModuleInit, OnModuleDestroy 
         }
       }
       this.logger.error('Failed to process company link event', error as Error);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 
@@ -101,8 +115,31 @@ export class CompanyLinkEventsConsumer implements OnModuleInit, OnModuleDestroy 
   }
 
   private async upsertCompanyLink(payload: CompanyPostingSnapshotChangedPayload): Promise<void> {
+    if (!payload.changedAt) {
+      await this.saveCompanyLink(payload, this.linkRepo);
+      return;
+    }
+    const changedAt = payload.changedAt;
+    await this.linkRepo.manager.transaction(async (manager) => {
+      if (
+        await acceptSnapshot(
+          manager,
+          EVENTS.COMPANY_POSTING_SNAPSHOT_CHANGED,
+          payload.ownerUserId,
+          changedAt,
+        )
+      ) {
+        await this.saveCompanyLink(payload, manager.getRepository(RecruiterCompanyLink));
+      }
+    });
+  }
+
+  private async saveCompanyLink(
+    payload: CompanyPostingSnapshotChangedPayload,
+    repo: Repository<RecruiterCompanyLink>,
+  ): Promise<void> {
     const lastSyncedAt = payload.changedAt ? new Date(payload.changedAt) : new Date();
-    const existing = await this.linkRepo.findOne({ where: { userId: payload.ownerUserId } });
+    const existing = await repo.findOne({ where: { userId: payload.ownerUserId } });
     if (existing) {
       existing.companyId = payload.companyId;
       existing.companyName = payload.companyName ?? null;
@@ -110,12 +147,12 @@ export class CompanyLinkEventsConsumer implements OnModuleInit, OnModuleDestroy 
       existing.companyLogoDocumentId = payload.companyLogoDocumentId ?? null;
       existing.companyStatus = payload.companyStatus;
       existing.lastSyncedAt = lastSyncedAt;
-      await this.linkRepo.save(existing);
+      await repo.save(existing);
       return;
     }
 
-    await this.linkRepo.save(
-      this.linkRepo.create({
+    await repo.save(
+      repo.create({
         userId: payload.ownerUserId,
         companyId: payload.companyId,
         companyName: payload.companyName ?? null,

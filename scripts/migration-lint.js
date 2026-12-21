@@ -47,7 +47,7 @@ function lintMigration(file) {
   const displayPath = path.relative(process.cwd(), file);
   const lines = text.split(/\r?\n/);
   const upBodyMatch = text.match(
-    /public\s+async\s+up\s*\([^)]*\)\s*:\s*Promise<void>\s*{([\s\S]*?)\n\s*}\s*\n\s*public\s+async\s+down/m,
+    /(?:public\s+)?async\s+up\s*\([^)]*\)\s*:\s*Promise<void>\s*{([\s\S]*?)\n\s*}\s*\n\s*(?:public\s+)?async\s+down/m,
   );
   const upText = upBodyMatch?.[1] ?? text;
 

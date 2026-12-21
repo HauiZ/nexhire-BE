@@ -75,16 +75,23 @@ export class CandidateService {
     const profile = await this.ensureProfile(userId);
     const contact = await this.resolveProfileContact(profile);
     if (!this.nullableString(profile.fullName) && contact.fullName) {
-      const result = await this.profileRepo.update(
-        { id: profile.id, fullName: profile.fullName ?? IsNull() },
-        { fullName: contact.fullName },
-      );
+      const result = await this.dataSource.transaction(async (manager) => {
+        const result = await manager
+          .getRepository(CandidateProfile)
+          .update(
+            { id: profile.id, fullName: profile.fullName ?? IsNull() },
+            { fullName: contact.fullName },
+          );
+        if (result.affected) {
+          profile.fullName = contact.fullName;
+          await this.publishProfileSnapshotChanged(manager, profile, contact);
+        }
+        return result;
+      });
       if (result.affected === 0) {
         const current = await this.profileRepo.findOneOrFail({ where: { id: profile.id } });
         return this.buildAggregate(current);
       }
-      profile.fullName = contact.fullName;
-      await this.publishProfileSnapshotChanged(profile, contact);
     }
     return this.buildAggregate(profile, contact.email);
   }
@@ -124,14 +131,14 @@ export class CandidateService {
         await this.replaceProjects(manager, currentProfile.id, dto.projects);
       }
 
-      return manager.findOneOrFail(CandidateProfile, {
+      const updated = await manager.findOneOrFail(CandidateProfile, {
         where: { id: currentProfile.id },
       });
+      await this.publishProfileSnapshotChanged(manager, updated);
+      return updated;
     });
 
-    const aggregate = await this.buildAggregate(profile);
-    await this.publishProfileSnapshotChanged(profile);
-    return aggregate;
+    return this.buildAggregate(profile);
   }
 
   async ensureProfileForUser(userId: string, manager?: EntityManager): Promise<CandidateProfile> {
@@ -143,11 +150,13 @@ export class CandidateService {
     documentId: string,
   ): Promise<CandidateProfileResponseDto> {
     const profile = await this.ensureProfile(userId);
-    await this.profileRepo.update(profile.id, { avatarDocumentId: documentId });
-    const updatedProfile = await this.profileRepo.findOneOrFail({ where: { id: profile.id } });
-    const aggregate = await this.buildAggregate(updatedProfile);
-    await this.publishProfileSnapshotChanged(updatedProfile);
-    return aggregate;
+    const updatedProfile = await this.dataSource.transaction(async (manager) => {
+      await manager.update(CandidateProfile, profile.id, { avatarDocumentId: documentId });
+      const updated = await manager.findOneOrFail(CandidateProfile, { where: { id: profile.id } });
+      await this.publishProfileSnapshotChanged(manager, updated);
+      return updated;
+    });
+    return this.buildAggregate(updatedProfile);
   }
 
   async uploadAvatar(
@@ -250,14 +259,14 @@ export class CandidateService {
         );
       }
 
-      return manager.findOneOrFail(CandidateProfile, {
+      const updated = await manager.findOneOrFail(CandidateProfile, {
         where: { id: currentProfile.id },
       });
+      await this.publishProfileSnapshotChanged(manager, updated);
+      return updated;
     });
 
-    const aggregate = await this.buildAggregate(profile);
-    await this.publishProfileSnapshotChanged(profile);
-    return aggregate;
+    return this.buildAggregate(profile);
   }
 
   async markCvParseFailed(
@@ -925,9 +934,8 @@ export class CandidateService {
   ): Promise<{ fullName: string | null; email: string | null }> {
     const fullName = this.nullableString(profile.fullName);
     const email = this.nullableString(profile.contactEmail);
-    const account = !fullName || !email
-      ? await this.authClientService.getUserContact(profile.userId)
-      : null;
+    const account =
+      !fullName || !email ? await this.authClientService.getUserContact(profile.userId) : null;
 
     return {
       fullName: fullName ?? this.nullableString(account?.fullName),
@@ -949,20 +957,24 @@ export class CandidateService {
   }
 
   private async publishProfileSnapshotChanged(
+    manager: EntityManager,
     profile: CandidateProfile,
     resolvedContact?: { fullName: string | null; email: string | null },
   ): Promise<void> {
     const contact = resolvedContact ?? (await this.resolveProfileContact(profile));
-    await this.candidateEventPublisher.publishProfileSnapshotChanged({
-      candidateId: profile.id,
-      candidateUserId: profile.userId,
-      fullName: contact.fullName,
-      email: contact.email,
-      phone: profile.phone,
-      avatarDocumentId: profile.avatarDocumentId,
-      language: profile.language,
-      changedAt: new Date().toISOString(),
-    });
+    await this.candidateEventPublisher.publishProfileSnapshotChanged(
+      {
+        candidateId: profile.id,
+        candidateUserId: profile.userId,
+        fullName: contact.fullName,
+        email: contact.email,
+        phone: profile.phone,
+        avatarDocumentId: profile.avatarDocumentId,
+        language: profile.language,
+        changedAt: new Date().toISOString(),
+      },
+      manager,
+    );
   }
 
   private normalizeSkillName(value: string): string {
