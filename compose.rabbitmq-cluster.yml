@@ -1,0 +1,86 @@
+# Local cluster used by npm run docker:up. Can also run with only docker-compose.yml.
+x-rabbitmq-node: &rabbitmq-node
+  image: rabbitmq:4-management-alpine
+  restart: unless-stopped
+  environment:
+    RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-nexhire}
+    RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-nexhire}
+    RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_CLUSTER_COOKIE:-nexhire-local-cluster-cookie}
+  networks: [nexhire-net]
+  healthcheck:
+    test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_running']
+    interval: 10s
+    timeout: 8s
+    retries: 12
+
+services:
+  rabbitmq:
+    image: haproxy:3.2-alpine
+    container_name: !reset null
+    hostname: rabbitmq
+    environment: !reset {}
+    ports: !override
+      - '127.0.0.1:${NEXHIRE_CLUSTER_AMQP_PORT:-5672}:5672'
+      - '127.0.0.1:${NEXHIRE_CLUSTER_MANAGEMENT_PORT:-15672}:15672'
+    volumes: !override
+      - ./scripts/docker/rabbitmq/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg >/dev/null']
+    depends_on:
+      rabbitmq-init:
+        condition: service_completed_successfully
+      rabbitmq-1:
+        condition: service_started
+      rabbitmq-2:
+        condition: service_started
+      rabbitmq-3:
+        condition: service_started
+
+  rabbitmq-1:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-1
+    volumes:
+      - rabbitmq-node-1:/var/lib/rabbitmq
+      - ./scripts/docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/30-cluster.conf:ro
+
+  rabbitmq-2:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-2
+    volumes:
+      - rabbitmq-node-2:/var/lib/rabbitmq
+      - ./scripts/docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/30-cluster.conf:ro
+
+  rabbitmq-3:
+    <<: *rabbitmq-node
+    hostname: rabbitmq-3
+    volumes:
+      - rabbitmq-node-3:/var/lib/rabbitmq
+      - ./scripts/docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/30-cluster.conf:ro
+
+  rabbitmq-init:
+    image: rabbitmq:4-management-alpine
+    user: rabbitmq
+    restart: 'no'
+    environment:
+      RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_CLUSTER_COOKIE:-nexhire-local-cluster-cookie}
+    networks: [nexhire-net]
+    depends_on:
+      rabbitmq-1:
+        condition: service_healthy
+      rabbitmq-2:
+        condition: service_healthy
+      rabbitmq-3:
+        condition: service_healthy
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        umask 077
+        printf '%s' "$$RABBITMQ_ERLANG_COOKIE" > "$$HOME/.erlang.cookie"
+        rabbitmqctl -q -n rabbit@rabbitmq-1 await_online_nodes 3 --timeout 60
+        rabbitmqctl -q -n rabbit@rabbitmq-1 set_policy targeted-retry-safety '\.targeted\.retry$$' \
+          '{"dead-letter-strategy":"at-least-once","overflow":"reject-publish"}' --apply-to quorum_queues
+
+volumes:
+  rabbitmq-node-1:
+  rabbitmq-node-2:
+  rabbitmq-node-3:

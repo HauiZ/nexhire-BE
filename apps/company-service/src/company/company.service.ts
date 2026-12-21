@@ -16,7 +16,7 @@ import {
   JobReviewDecision,
   paginated,
 } from '@nexhire/shared';
-import { Brackets, Repository } from 'typeorm';
+import { Brackets, EntityManager, Repository } from 'typeorm';
 import { CompanyMapper } from './company.mapper';
 import {
   AdminCompanyGrowthBucket,
@@ -41,7 +41,6 @@ import { CreateCompanyDto } from './dto/create-company.dto';
 import { PublicCompanyProfileDto } from './dto/public-company-profile.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { VerifyAction } from './dto/verify-company.dto';
-import { CompanyProcessedTrustSignal } from './entities/company-processed-trust-signal.entity';
 import {
   CompanyTrustChangeDirection,
   CompanyTrustChangeSource,
@@ -89,8 +88,6 @@ export class CompanyService {
     private readonly companyRepo: Repository<Company>,
     @InjectRepository(CompanyTrustHistory)
     private readonly trustHistoryRepo: Repository<CompanyTrustHistory>,
-    @InjectRepository(CompanyProcessedTrustSignal)
-    private readonly processedTrustSignalRepo: Repository<CompanyProcessedTrustSignal>,
     @InjectRepository(CompanyVerificationDocument)
     private readonly verificationDocumentRepo: Repository<CompanyVerificationDocument>,
     private readonly companyEventPublisher: CompanyEventPublisher,
@@ -125,8 +122,7 @@ export class CompanyService {
       statusChangedByUserId: null,
     });
 
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved);
+    const saved = await this.saveWithPostingSnapshot(company);
     this.logger.log(`Company created companyId=${saved.id} ownerId=${userId}`);
     return this.toCompanyResponse(saved);
   }
@@ -162,8 +158,7 @@ export class CompanyService {
     const document = await this.documentClientService.uploadCompanyLogo(user, company.id, file);
     company.logoDocumentId = document.id;
     company.logo = null;
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, company.status);
+    const saved = await this.saveWithPostingSnapshot(company, company.status);
     this.logger.log(`Company logo uploaded companyId=${companyId} documentId=${document.id}`);
     return this.toCompanyResponse(saved);
   }
@@ -274,8 +269,7 @@ export class CompanyService {
     }
 
     Object.assign(company, patch);
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, previousStatus);
+    const saved = await this.saveWithPostingSnapshot(company, previousStatus);
     return this.toCompanyResponse(saved);
   }
 
@@ -582,8 +576,7 @@ export class CompanyService {
     company.statusChangedAt = now;
     company.statusChangedByUserId = adminUserId ?? null;
 
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, previousStatus);
+    const saved = await this.saveWithPostingSnapshot(company, previousStatus);
     this.logger.log(`Company verified companyId=${companyId} action=${action}`);
     return this.toAdminCompanyResponse(saved);
   }
@@ -599,8 +592,7 @@ export class CompanyService {
     company.statusReason = reason?.trim() || null;
     company.statusChangedAt = new Date();
     company.statusChangedByUserId = adminUserId ?? null;
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, previousStatus);
+    const saved = await this.saveWithPostingSnapshot(company, previousStatus);
     this.logger.log(`Company suspended companyId=${companyId}`);
     return this.toAdminCompanyResponse(saved);
   }
@@ -616,8 +608,7 @@ export class CompanyService {
     company.statusReason = reason?.trim() || null;
     company.statusChangedAt = new Date();
     company.statusChangedByUserId = adminUserId ?? null;
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, previousStatus);
+    const saved = await this.saveWithPostingSnapshot(company, previousStatus);
     this.logger.log(`Company restored to pending companyId=${companyId}`);
     return this.toAdminCompanyResponse(saved);
   }
@@ -633,17 +624,23 @@ export class CompanyService {
     company.trustLevel = dto.trustLevel;
     company.approvedLowRiskCount = 0;
     company.negativeTrustSignalCount = 0;
-    const saved = await this.companyRepo.save(company);
-    await this.recordTrustHistoryIfChanged({
-      companyId: saved.id,
-      previousTrustLevel,
-      newTrustLevel: saved.trustLevel,
-      source: CompanyTrustChangeSource.MANUAL,
-      changedByUserId: adminUserId,
-      reason: dto.reason.trim(),
-      metadata: {},
+    const saved = await this.companyRepo.manager.transaction(async (manager) => {
+      const saved = await manager.save(Company, company);
+      await this.recordTrustHistoryIfChanged(
+        {
+          companyId: saved.id,
+          previousTrustLevel,
+          newTrustLevel: saved.trustLevel,
+          source: CompanyTrustChangeSource.MANUAL,
+          changedByUserId: adminUserId,
+          reason: dto.reason.trim(),
+          metadata: {},
+        },
+        manager,
+      );
+      await this.publishPostingSnapshot(manager, saved, previousStatus);
+      return saved;
     });
-    await this.publishPostingSnapshot(saved, previousStatus);
     this.logger.log(
       `Company trust level updated companyId=${companyId} trustLevel=${dto.trustLevel} adminUserId=${adminUserId}`,
     );
@@ -651,62 +648,67 @@ export class CompanyService {
   }
 
   async recordTrustSignal(payload: JobReviewTrustSignalPayload): Promise<void> {
-    const company = await this.findCompanyOrThrow(payload.companyId);
-    const shouldProcess = await this.tryRecordProcessedTrustSignal(payload);
-    if (!shouldProcess) {
-      this.logger.debug(
-        `Duplicate trust signal ignored targetType=${payload.targetType} targetId=${payload.targetId}`,
-      );
-      return;
-    }
-    const previousTrustLevel = company.trustLevel;
-    let autoReason: string | null = null;
-    if (this.isPositiveTrustSignal(payload)) {
-      company.approvedLowRiskCount += 1;
-      company.negativeTrustSignalCount = 0;
-      if (company.approvedLowRiskCount >= POSITIVE_TRUST_SIGNAL_THRESHOLD) {
-        company.trustLevel = this.increaseTrustLevel(company.trustLevel);
-        company.approvedLowRiskCount = 0;
-        autoReason = `${POSITIVE_TRUST_SIGNAL_THRESHOLD} approved low-risk job reviews reached`;
+    await this.companyRepo.manager.transaction(async (manager) => {
+      const company = await this.findCompanyOrThrow(payload.companyId, manager);
+      const shouldProcess = await this.tryRecordProcessedTrustSignal(manager, payload);
+      if (!shouldProcess) {
+        this.logger.debug(
+          `Duplicate trust signal ignored targetType=${payload.targetType} targetId=${payload.targetId}`,
+        );
+        return;
       }
-    } else if (this.isNegativeTrustSignal(payload)) {
-      company.negativeTrustSignalCount += 1;
-      company.approvedLowRiskCount = 0;
-      if (company.negativeTrustSignalCount >= NEGATIVE_TRUST_SIGNAL_THRESHOLD) {
-        company.trustLevel = this.decreaseTrustLevel(company.trustLevel);
+      const previousTrustLevel = company.trustLevel;
+      let autoReason: string | null = null;
+      if (this.isPositiveTrustSignal(payload)) {
+        company.approvedLowRiskCount += 1;
         company.negativeTrustSignalCount = 0;
-        autoReason = `${NEGATIVE_TRUST_SIGNAL_THRESHOLD} negative job review signals reached`;
+        if (company.approvedLowRiskCount >= POSITIVE_TRUST_SIGNAL_THRESHOLD) {
+          company.trustLevel = this.increaseTrustLevel(company.trustLevel);
+          company.approvedLowRiskCount = 0;
+          autoReason = `${POSITIVE_TRUST_SIGNAL_THRESHOLD} approved low-risk job reviews reached`;
+        }
+      } else if (this.isNegativeTrustSignal(payload)) {
+        company.negativeTrustSignalCount += 1;
+        company.approvedLowRiskCount = 0;
+        if (company.negativeTrustSignalCount >= NEGATIVE_TRUST_SIGNAL_THRESHOLD) {
+          company.trustLevel = this.decreaseTrustLevel(company.trustLevel);
+          company.negativeTrustSignalCount = 0;
+          autoReason = `${NEGATIVE_TRUST_SIGNAL_THRESHOLD} negative job review signals reached`;
+        }
+      } else {
+        return;
       }
-    } else {
-      return;
-    }
 
-    const saved = await this.companyRepo.save(company);
-    if (autoReason) {
-      await this.recordTrustHistoryIfChanged({
-        companyId: saved.id,
-        previousTrustLevel,
-        newTrustLevel: saved.trustLevel,
-        source: CompanyTrustChangeSource.AUTO,
-        changedByUserId: null,
-        reason: autoReason,
-        metadata: {
-          jobId: payload.jobId,
-          targetType: payload.targetType,
-          targetId: payload.targetId,
-          decision: payload.decision,
-          riskLevel: payload.riskLevel,
-          riskScore: payload.riskScore,
-          reviewedAt: payload.reviewedAt ?? null,
-          positiveThreshold: POSITIVE_TRUST_SIGNAL_THRESHOLD,
-          negativeThreshold: NEGATIVE_TRUST_SIGNAL_THRESHOLD,
-        },
-      });
-    }
-    await this.publishPostingSnapshot(saved, company.status);
-    this.logger.log(
-      `Company trust signal recorded companyId=${company.id} trustLevel=${company.trustLevel} positive=${company.approvedLowRiskCount} negative=${company.negativeTrustSignalCount}`,
-    );
+      const saved = await manager.save(Company, company);
+      if (autoReason) {
+        await this.recordTrustHistoryIfChanged(
+          {
+            companyId: saved.id,
+            previousTrustLevel,
+            newTrustLevel: saved.trustLevel,
+            source: CompanyTrustChangeSource.AUTO,
+            changedByUserId: null,
+            reason: autoReason,
+            metadata: {
+              jobId: payload.jobId,
+              targetType: payload.targetType,
+              targetId: payload.targetId,
+              decision: payload.decision,
+              riskLevel: payload.riskLevel,
+              riskScore: payload.riskScore,
+              reviewedAt: payload.reviewedAt ?? null,
+              positiveThreshold: POSITIVE_TRUST_SIGNAL_THRESHOLD,
+              negativeThreshold: NEGATIVE_TRUST_SIGNAL_THRESHOLD,
+            },
+          },
+          manager,
+        );
+      }
+      await this.publishPostingSnapshot(manager, saved, company.status);
+      this.logger.log(
+        `Company trust signal recorded companyId=${company.id} trustLevel=${company.trustLevel} positive=${company.approvedLowRiskCount} negative=${company.negativeTrustSignalCount}`,
+      );
+    });
   }
 
   async listTrustHistory(companyId: string): Promise<CompanyTrustHistoryResponseDto[]> {
@@ -815,8 +817,7 @@ export class CompanyService {
     company.statusChangedByUserId = user.id;
     company.verificationReviewRequestedAt = now;
     company.verificationReviewRequestedByUserId = user.id;
-    const saved = await this.companyRepo.save(company);
-    await this.publishPostingSnapshot(saved, previousStatus);
+    const saved = await this.saveWithPostingSnapshot(company, previousStatus);
     this.logger.log(`Company verification review requested companyId=${companyId}`);
     return this.toCompanyResponse(saved);
   }
@@ -916,8 +917,13 @@ export class CompanyService {
     return value.trim();
   }
 
-  private async findCompanyOrThrow(companyId: string): Promise<Company> {
-    const company = await this.companyRepo.findOne({ where: { id: companyId } });
+  private async findCompanyOrThrow(companyId: string, manager?: EntityManager): Promise<Company> {
+    const company = manager
+      ? await manager.findOne(Company, {
+          where: { id: companyId },
+          lock: { mode: 'pessimistic_write' },
+        })
+      : await this.companyRepo.findOne({ where: { id: companyId } });
     if (!company) {
       throw new NotFoundException({
         code: ERROR_CODES.COMPANY.NOT_FOUND,
@@ -972,14 +978,26 @@ export class CompanyService {
     };
   }
 
+  private async saveWithPostingSnapshot(
+    company: Company,
+    previousStatus?: CompanyStatus,
+  ): Promise<Company> {
+    return this.companyRepo.manager.transaction(async (manager) => {
+      const saved = await manager.save(Company, company);
+      await this.publishPostingSnapshot(manager, saved, previousStatus);
+      return saved;
+    });
+  }
+
   private async publishPostingSnapshot(
+    manager: EntityManager,
     company: Company,
     previousStatus?: CompanyStatus,
   ): Promise<void> {
     const payload = this.toPostingSnapshot(company, previousStatus);
-    await this.companyEventPublisher.publishPostingSnapshotChanged(payload);
+    await this.companyEventPublisher.publishPostingSnapshotChanged(payload, manager);
     if (company.status === CompanyStatus.PENDING && previousStatus !== CompanyStatus.PENDING) {
-      await this.companyEventPublisher.publishCompanyReviewRequired(payload);
+      await this.companyEventPublisher.publishCompanyReviewRequired(payload, manager);
     }
   }
 
@@ -1063,25 +1081,15 @@ export class CompanyService {
   }
 
   private async tryRecordProcessedTrustSignal(
+    manager: EntityManager,
     payload: JobReviewTrustSignalPayload,
   ): Promise<boolean> {
-    try {
-      await this.processedTrustSignalRepo.insert({
-        companyId: payload.companyId,
-        targetType: payload.targetType,
-        targetId: payload.targetId,
-      });
-      return true;
-    } catch (error) {
-      if (this.isUniqueConstraintViolation(error)) {
-        return false;
-      }
-      throw error;
-    }
-  }
-
-  private isUniqueConstraintViolation(error: unknown): boolean {
-    return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+    const rows = await manager.query<{ id: string }[]>(
+      `INSERT INTO company_processed_trust_signals (company_id, target_type, target_id)
+       VALUES ($1, $2, $3) ON CONFLICT (target_type, target_id) DO NOTHING RETURNING id`,
+      [payload.companyId, payload.targetType, payload.targetId],
+    );
+    return rows.length > 0;
   }
 
   private increaseTrustLevel(current: CompanyTrustLevel): CompanyTrustLevel {
@@ -1094,6 +1102,10 @@ export class CompanyService {
     return CompanyTrustLevel.HIGH;
   }
 
+  private isUniqueConstraintViolation(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+  }
+
   private decreaseTrustLevel(current: CompanyTrustLevel): CompanyTrustLevel {
     if (current === CompanyTrustLevel.HIGH) {
       return CompanyTrustLevel.MEDIUM;
@@ -1104,19 +1116,23 @@ export class CompanyService {
     return CompanyTrustLevel.LOW;
   }
 
-  private async recordTrustHistoryIfChanged(input: {
-    companyId: string;
-    previousTrustLevel: CompanyTrustLevel;
-    newTrustLevel: CompanyTrustLevel;
-    source: CompanyTrustChangeSource;
-    changedByUserId: string | null;
-    reason: string;
-    metadata: Record<string, unknown>;
-  }): Promise<void> {
+  private async recordTrustHistoryIfChanged(
+    input: {
+      companyId: string;
+      previousTrustLevel: CompanyTrustLevel;
+      newTrustLevel: CompanyTrustLevel;
+      source: CompanyTrustChangeSource;
+      changedByUserId: string | null;
+      reason: string;
+      metadata: Record<string, unknown>;
+    },
+    manager: EntityManager,
+  ): Promise<void> {
     if (input.previousTrustLevel === input.newTrustLevel) {
       return;
     }
-    await this.trustHistoryRepo.save(
+    await manager.save(
+      CompanyTrustHistory,
       this.trustHistoryRepo.create({
         companyId: input.companyId,
         previousTrustLevel: input.previousTrustLevel,

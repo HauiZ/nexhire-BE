@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { retryOrDeadLetter, setupReliableQueue } from '@nexhire/infra';
+import { createRabbitMqChannel, retryOrDeadLetter, setupReliableQueue } from '@nexhire/infra';
 import { EVENTS, QUEUES, unwrapEventData, isUnavailableMatchScore } from '@nexhire/shared';
 import { AmqpConnectionManager, ChannelWrapper, connect } from 'amqp-connection-manager';
 import { ConfirmChannel, ConsumeMessage } from 'amqplib';
@@ -51,7 +51,7 @@ export class MatchingCompletedEventsConsumer implements OnModuleInit, OnModuleDe
       this.logger.warn(`RabbitMQ matching consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
         await setupReliableQueue(channel, {
           exchange,

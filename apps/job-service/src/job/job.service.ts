@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { REDIS_CLIENT } from '@nexhire/infra';
+import { acceptSnapshot, REDIS_CLIENT } from '@nexhire/infra';
 import {
   AuthUser,
   ERROR_CODES,
@@ -19,7 +19,16 @@ import {
   UserRole,
 } from '@nexhire/shared';
 import { Redis } from 'ioredis';
-import { Brackets, DataSource, In, IsNull, QueryFailedError, Repository } from 'typeorm';
+import {
+  Brackets,
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  QueryFailedError,
+  Raw,
+  Repository,
+} from 'typeorm';
 import { CompanySnapshotService } from './company/company-snapshot.service';
 import {
   CreateJobDto,
@@ -575,12 +584,12 @@ export class JobService {
         targetId: saved.id,
         moderation,
       });
+      await this.publishJobReviewRequired(saved, manager);
       return saved;
     });
     this.logger.log(
       `Job submitted for review jobId=${updated.id} status=${updated.status} riskLevel=${updated.riskLevel} riskScore=${updated.riskScore}`,
     );
-    await this.publishJobReviewRequired(updated);
 
     return this.mapRecruiterJob(updated);
   }
@@ -749,12 +758,12 @@ export class JobService {
         targetId: saved.id,
         moderation,
       });
+      await this.publishJobRevisionReviewRequired(job, saved, manager);
       return saved;
     });
     this.logger.log(
       `Job revision submitted revisionId=${updated.id} jobId=${job.id} status=${updated.status} riskLevel=${updated.riskLevel} riskScore=${updated.riskScore}`,
     );
-    await this.publishJobRevisionReviewRequired(job, updated);
 
     return this.mapRecruiterRevision(updated);
   }
@@ -1106,16 +1115,21 @@ export class JobService {
         message: 'Rejecting a job requires a reason',
       });
     }
-    if (
-      dto.decision === JobReviewDecision.APPROVE &&
-      job.companyStatus !== CompanyStatusSnapshot.APPROVED
-    ) {
+    const company =
+      dto.decision === JobReviewDecision.APPROVE
+        ? await this.companySnapshotService.getCurrentPostingSnapshot(job.companyId)
+        : null;
+    if (company && company.companyStatus !== CompanyStatusSnapshot.APPROVED) {
       throw new ForbiddenException({
         code: ERROR_CODES.JOB.COMPANY_NOT_APPROVED,
         message: 'Company must be approved before a job can be published',
       });
     }
 
+    if (company) {
+      job.companyStatus = company.companyStatus;
+      job.companySnapshotAt = company.snapshotAt;
+    }
     job.status =
       dto.decision === JobReviewDecision.APPROVE ? JobStatus.PUBLISHED : JobStatus.REJECTED;
     job.reviewedByUserId = admin.id;
@@ -1125,39 +1139,57 @@ export class JobService {
       job.publishedAt = job.publishedAt ?? new Date();
     }
 
-    const saved = await this.jobRepo.save(job);
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const saved = await manager.save(Job, job);
+      await this.markLatestReviewTx(
+        manager.getRepository(JobModerationReview),
+        saved.id,
+        saved.id,
+        admin,
+        dto,
+      );
+      if (saved.status === JobStatus.PUBLISHED) {
+        await this.jobEventPublisher.publishJobPublished(
+          {
+            jobId: saved.id,
+            companyId: saved.companyId,
+            version: saved.version,
+            publishedAt: saved.publishedAt?.toISOString(),
+          },
+          manager,
+        );
+      }
+      await this.jobEventPublisher.publishJobReviewResultChanged(
+        {
+          jobId: saved.id,
+          companyId: saved.companyId,
+          companyName: saved.companyName,
+          title: saved.title,
+          status: saved.status,
+          decision: dto.decision,
+          reason: saved.reviewReason,
+          reviewedByUserId: saved.reviewedByUserId,
+          reviewedAt: saved.reviewedAt?.toISOString(),
+          publishedAt: saved.publishedAt?.toISOString() ?? null,
+        },
+        manager,
+      );
+      await this.jobEventPublisher.publishReviewTrustSignal(
+        {
+          companyId: saved.companyId,
+          jobId: saved.id,
+          targetType: JobModerationTargetType.JOB,
+          targetId: saved.id,
+          decision: dto.decision,
+          riskLevel: saved.riskLevel,
+          riskScore: saved.riskScore,
+          reviewedAt: saved.reviewedAt?.toISOString(),
+        },
+        manager,
+      );
+      return saved;
+    });
     await this.invalidatePublicCache();
-    await this.markLatestReview(saved.id, saved.id, admin, dto);
-    if (saved.status === JobStatus.PUBLISHED) {
-      await this.jobEventPublisher.publishJobPublished({
-        jobId: saved.id,
-        companyId: saved.companyId,
-        version: saved.version,
-        publishedAt: saved.publishedAt?.toISOString(),
-      });
-    }
-    await this.jobEventPublisher.publishJobReviewResultChanged({
-      jobId: saved.id,
-      companyId: saved.companyId,
-      companyName: saved.companyName,
-      title: saved.title,
-      status: saved.status,
-      decision: dto.decision,
-      reason: saved.reviewReason,
-      reviewedByUserId: saved.reviewedByUserId,
-      reviewedAt: saved.reviewedAt?.toISOString(),
-      publishedAt: saved.publishedAt?.toISOString() ?? null,
-    });
-    await this.jobEventPublisher.publishReviewTrustSignal({
-      companyId: saved.companyId,
-      jobId: saved.id,
-      targetType: JobModerationTargetType.JOB,
-      targetId: saved.id,
-      decision: dto.decision,
-      riskLevel: saved.riskLevel,
-      riskScore: saved.riskScore,
-      reviewedAt: saved.reviewedAt?.toISOString(),
-    });
     this.logger.log(
       `Job reviewed jobId=${saved.id} decision=${dto.decision} finalStatus=${saved.status} adminId=${admin.id}`,
     );
@@ -1236,6 +1268,16 @@ export class JobService {
       });
     }
 
+    const company =
+      dto.decision === JobReviewDecision.APPROVE
+        ? await this.companySnapshotService.getCurrentPostingSnapshot(revision.companyId)
+        : null;
+    if (company && company.companyStatus !== CompanyStatusSnapshot.APPROVED) {
+      throw new ForbiddenException({
+        code: ERROR_CODES.JOB.COMPANY_NOT_APPROVED,
+        message: 'Company must be approved before a revision can be published',
+      });
+    }
     const saved = await this.dataSource.transaction(async (manager) => {
       revision.status =
         dto.decision === JobReviewDecision.APPROVE
@@ -1246,14 +1288,10 @@ export class JobService {
       revision.reviewReason = dto.reason?.trim() || null;
       const savedRevision = await manager.save(JobRevision, revision);
 
-      if (dto.decision === JobReviewDecision.APPROVE) {
+      if (company) {
         const job = await manager.findOneByOrFail(Job, { id: revision.jobId });
-        if (job.companyStatus !== CompanyStatusSnapshot.APPROVED) {
-          throw new ForbiddenException({
-            code: ERROR_CODES.JOB.COMPANY_NOT_APPROVED,
-            message: 'Company must be approved before a revision can be published',
-          });
-        }
+        job.companyStatus = company.companyStatus;
+        job.companySnapshotAt = company.snapshotAt;
         Object.assign(job, this.jobInput(revision));
         Object.assign(job, this.searchTextService.buildSearchFields(revision, job.companyName));
         job.version += 1;
@@ -1268,38 +1306,47 @@ export class JobService {
         admin,
         dto,
       );
+      await this.jobEventPublisher.publishJobRevisionReviewResultChanged(
+        {
+          jobId: savedRevision.jobId,
+          companyId: savedRevision.companyId,
+          title: savedRevision.title,
+          revisionId: savedRevision.id,
+          status: savedRevision.status,
+          decision: dto.decision,
+          reason: savedRevision.reviewReason,
+          reviewedByUserId: savedRevision.reviewedByUserId,
+          reviewedAt: savedRevision.reviewedAt?.toISOString(),
+        },
+        manager,
+      );
+      await this.jobEventPublisher.publishReviewTrustSignal(
+        {
+          companyId: savedRevision.companyId,
+          jobId: savedRevision.jobId,
+          targetType: JobModerationTargetType.REVISION,
+          targetId: savedRevision.id,
+          decision: dto.decision,
+          riskLevel: savedRevision.riskLevel,
+          riskScore: savedRevision.riskScore,
+          reviewedAt: savedRevision.reviewedAt?.toISOString(),
+        },
+        manager,
+      );
+      if (savedRevision.status === JobRevisionStatus.APPROVED) {
+        await this.jobEventPublisher.publishRevisionApproved(
+          {
+            jobId: savedRevision.jobId,
+            companyId: savedRevision.companyId,
+            revisionId: savedRevision.id,
+            approvedAt: savedRevision.reviewedAt?.toISOString(),
+          },
+          manager,
+        );
+      }
       return savedRevision;
     });
 
-    if (saved.status === JobRevisionStatus.APPROVED) {
-      await this.jobEventPublisher.publishRevisionApproved({
-        jobId: saved.jobId,
-        companyId: saved.companyId,
-        revisionId: saved.id,
-        approvedAt: saved.reviewedAt?.toISOString(),
-      });
-    }
-    await this.jobEventPublisher.publishJobRevisionReviewResultChanged({
-      jobId: saved.jobId,
-      companyId: saved.companyId,
-      title: saved.title,
-      revisionId: saved.id,
-      status: saved.status,
-      decision: dto.decision,
-      reason: saved.reviewReason,
-      reviewedByUserId: saved.reviewedByUserId,
-      reviewedAt: saved.reviewedAt?.toISOString(),
-    });
-    await this.jobEventPublisher.publishReviewTrustSignal({
-      companyId: saved.companyId,
-      jobId: saved.jobId,
-      targetType: JobModerationTargetType.REVISION,
-      targetId: saved.id,
-      decision: dto.decision,
-      riskLevel: saved.riskLevel,
-      riskScore: saved.riskScore,
-      reviewedAt: saved.reviewedAt?.toISOString(),
-    });
     this.logger.log(
       `Job revision reviewed revisionId=${saved.id} jobId=${saved.jobId} decision=${dto.decision} finalStatus=${saved.status} adminId=${admin.id}`,
     );
@@ -1327,6 +1374,17 @@ export class JobService {
     }
 
     await this.dataSource.transaction(async (manager) => {
+      if (
+        payload.changedAt &&
+        !(await acceptSnapshot(
+          manager,
+          'company.posting-snapshot-changed',
+          payload.companyId,
+          payload.changedAt,
+        ))
+      ) {
+        return;
+      }
       await manager.getRepository(CompanyPostingSnapshot).upsert(
         {
           companyId: payload.companyId,
@@ -1339,11 +1397,17 @@ export class JobService {
         },
         ['companyId'],
       );
-      await manager.update(Job, { companyId: payload.companyId }, snapshotPatch);
+      const eligibleJob = {
+        companyId: payload.companyId,
+        companySnapshotAt: Raw((column) => `(${column} IS NULL OR ${column} <= :snapshotAt)`, {
+          snapshotAt,
+        }),
+      };
+      await manager.update(Job, eligibleJob, snapshotPatch);
       await this.invalidatePublicCache();
 
       if (payload.companyName !== undefined) {
-        const jobs = await manager.find(Job, { where: { companyId: payload.companyId } });
+        const jobs = await manager.find(Job, { where: eligibleJob });
         for (const job of jobs) {
           Object.assign(
             job,
@@ -1363,6 +1427,9 @@ export class JobService {
             publishedAt: null,
           })
           .where('company_id = :companyId', { companyId: payload.companyId })
+          .andWhere('(company_snapshot_at IS NULL OR company_snapshot_at <= :snapshotAt)', {
+            snapshotAt,
+          })
           .andWhere('status IN (:...statuses)', {
             statuses: [JobStatus.PUBLISHED, ...ACTIVE_REVIEW_STATUSES],
           })
@@ -1376,6 +1443,10 @@ export class JobService {
             reviewReason: COMPANY_STATUS_NOT_APPROVED_MESSAGE,
           })
           .where('company_id = :companyId', { companyId: payload.companyId })
+          .andWhere(
+            'job_id IN (SELECT id FROM jobs WHERE company_snapshot_at IS NULL OR company_snapshot_at <= :snapshotAt)',
+            { snapshotAt },
+          )
           .andWhere('status IN (:...statuses)', {
             statuses: [
               JobRevisionStatus.PENDING_REVIEW,
@@ -1668,14 +1739,20 @@ export class JobService {
     job.unpublishedByUserId = user.id;
     job.unpublishedAt = new Date();
     job.unpublishReason = reason?.trim() || null;
-    const saved = await this.jobRepo.save(job);
-    await this.invalidatePublicCache();
-    await this.jobEventPublisher.publishJobUnpublished({
-      jobId: saved.id,
-      companyId: saved.companyId,
-      unpublishedAt: saved.unpublishedAt?.toISOString(),
-      reason: saved.unpublishReason,
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const saved = await manager.save(Job, job);
+      await this.jobEventPublisher.publishJobUnpublished(
+        {
+          jobId: saved.id,
+          companyId: saved.companyId,
+          unpublishedAt: saved.unpublishedAt?.toISOString(),
+          reason: saved.unpublishReason,
+        },
+        manager,
+      );
+      return saved;
     });
+    await this.invalidatePublicCache();
     this.logger.log(`Job unpublished jobId=${saved.id} byUserId=${user.id} status=${saved.status}`);
     return this.mapJob(saved);
   }
@@ -1687,12 +1764,15 @@ export class JobService {
         message: 'Only unpublished jobs can be republished',
       });
     }
-    if (job.companyStatus !== CompanyStatusSnapshot.APPROVED) {
+    const company = await this.companySnapshotService.getCurrentPostingSnapshot(job.companyId);
+    if (company.companyStatus !== CompanyStatusSnapshot.APPROVED) {
       throw new ForbiddenException({
         code: ERROR_CODES.JOB.COMPANY_NOT_APPROVED,
         message: 'Company must be approved before a job can be republished',
       });
     }
+    job.companyStatus = company.companyStatus;
+    job.companySnapshotAt = company.snapshotAt;
     job.status = JobStatus.PUBLISHED;
     job.unpublishedByUserId = null;
     job.unpublishedAt = null;
@@ -1721,14 +1801,20 @@ export class JobService {
       job.unpublishedAt = closedAt;
       job.unpublishReason = reason?.trim() || 'Job closed';
     }
-    const saved = await this.jobRepo.save(job);
-    await this.invalidatePublicCache();
-    await this.jobEventPublisher.publishJobClosed({
-      jobId: saved.id,
-      companyId: saved.companyId,
-      closedAt: saved.closedAt?.toISOString(),
-      reason: saved.reviewReason,
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const saved = await manager.save(Job, job);
+      await this.jobEventPublisher.publishJobClosed(
+        {
+          jobId: saved.id,
+          companyId: saved.companyId,
+          closedAt: saved.closedAt?.toISOString(),
+          reason: saved.reviewReason,
+        },
+        manager,
+      );
+      return saved;
     });
+    await this.invalidatePublicCache();
     this.logger.log(`Job closed jobId=${saved.id} byUserId=${user.id}`);
     return this.mapJob(saved);
   }
@@ -1778,46 +1864,47 @@ export class JobService {
     );
   }
 
-  private async markLatestReview(
-    jobId: string,
-    targetId: string,
-    admin: AuthUser,
-    dto: ReviewJobDto,
-  ): Promise<void> {
-    await this.markLatestReviewTx(this.moderationReviewRepo, jobId, targetId, admin, dto);
-  }
-
-  private async publishJobReviewRequired(job: Job): Promise<void> {
+  private async publishJobReviewRequired(job: Job, manager: EntityManager): Promise<void> {
     if (!ACTIVE_REVIEW_STATUSES.includes(job.status)) {
       return;
     }
-    await this.jobEventPublisher.publishJobReviewRequired({
-      jobId: job.id,
-      companyId: job.companyId,
-      companyName: job.companyName,
-      title: job.title,
-      status: job.status,
-      version: job.version,
-      riskScore: job.riskScore,
-      riskLevel: job.riskLevel,
-      submittedAt: job.updatedAt?.toISOString(),
-    });
+    await this.jobEventPublisher.publishJobReviewRequired(
+      {
+        jobId: job.id,
+        companyId: job.companyId,
+        companyName: job.companyName,
+        title: job.title,
+        status: job.status,
+        version: job.version,
+        riskScore: job.riskScore,
+        riskLevel: job.riskLevel,
+        submittedAt: job.updatedAt?.toISOString(),
+      },
+      manager,
+    );
   }
 
-  private async publishJobRevisionReviewRequired(job: Job, revision: JobRevision): Promise<void> {
+  private async publishJobRevisionReviewRequired(
+    job: Job,
+    revision: JobRevision,
+    manager: EntityManager,
+  ): Promise<void> {
     if (!ACTIVE_REVISION_STATUSES.includes(revision.status)) {
       return;
     }
-    await this.jobEventPublisher.publishJobRevisionReviewRequired({
-      jobId: revision.jobId,
-      companyId: revision.companyId,
-      title: revision.title || job.title,
-      revisionId: revision.id,
-      status: revision.status,
-      riskScore: revision.riskScore,
-      riskLevel: revision.riskLevel,
-      submittedAt: revision.updatedAt?.toISOString(),
-    });
+    await this.jobEventPublisher.publishJobRevisionReviewRequired(
+      {
+        jobId: revision.jobId,
+        companyId: revision.companyId,
+        title: revision.title || job.title,
+        revisionId: revision.id,
+        status: revision.status,
+        riskScore: revision.riskScore,
+        riskLevel: revision.riskLevel,
+        submittedAt: revision.updatedAt?.toISOString(),
+      },
+      manager,
+    );
   }
 
   private async markLatestReviewTx(

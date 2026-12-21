@@ -1,5 +1,4 @@
 import json
-import uuid
 from datetime import datetime, timezone
 from aio_pika import ExchangeType, Message, connect_robust
 from aio_pika.abc import AbstractRobustConnection, AbstractRobustExchange
@@ -16,8 +15,8 @@ class EventPublisher:
         self.exchange: AbstractRobustExchange | None = None
 
     async def connect(self) -> None:
-        self.connection = await connect_robust(self.settings.rabbitmq_url)
-        channel = await self.connection.channel(publisher_confirms=True)
+        self.connection = await connect_robust(self.settings.rabbitmq_url, timeout=5)
+        channel = await self.connection.channel(publisher_confirms=True, on_return_raises=True)
         self.exchange = await channel.declare_exchange(
             self.settings.rabbitmq_exchange,
             ExchangeType.TOPIC,
@@ -32,7 +31,7 @@ class EventPublisher:
         if not self.exchange:
             await self.connect()
         envelope = {
-            "eventId": str(uuid.uuid4()),
+            "eventId": payload["matchResultId"],
             "eventType": MATCHING_COMPLETED,
             "occurredAt": datetime.now(timezone.utc).isoformat(),
             "producer": "matching-service",
@@ -43,6 +42,9 @@ class EventPublisher:
                 body=json.dumps(envelope, default=str).encode("utf-8"),
                 content_type="application/json",
                 delivery_mode=2,
+                message_id=envelope["eventId"],
             ),
             routing_key=MATCHING_COMPLETED,
+            mandatory=True,
+            timeout=5,
         )

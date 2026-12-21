@@ -16,6 +16,7 @@ import { User } from './entities/user.entity';
 import { TokenModule } from '../token/token.module';
 import { CandidateProfileEventsConsumer } from './events/consumers/candidate-profile-events.consumer';
 import { CompanyLinkEventsConsumer } from './events/consumers/company-link-events.consumer';
+import { AuthEmailOutbox } from './events/auth-email-outbox.service';
 import { AuthEventPublisher } from './events/auth-event.publisher';
 import { ManualAuthController } from './manual/manual-auth.controller';
 import { ManualAuthService } from './manual/manual-auth.service';
@@ -47,9 +48,10 @@ import { AuthDocumentClientService } from './document-client.service';
     ManualAuthService,
     AuthDocumentClientService,
     AuthEventPublisher,
+    AuthEmailOutbox,
     CompanyLinkEventsConsumer,
     CandidateProfileEventsConsumer,
   ],
-  exports: [AuthService],
+  exports: [AuthEmailOutbox, AuthService],
 })
 export class AuthModule {}

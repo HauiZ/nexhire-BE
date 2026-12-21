@@ -1,9 +1,10 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { ERROR_CODES } from '@nexhire/shared';
+import { isUUID } from 'class-validator';
 
 import { CompleteCvParseRequestDto } from './dto/complete-cv-parse-request.dto';
 import { CreateCvParseRequestDto } from './dto/create-cv-parse-request.dto';
@@ -66,16 +67,50 @@ export class CvParsingService {
     return this.mapParseRequest(updatedRequest);
   }
 
-  async processUploadedCv(payload: CvUploadedEventPayload): Promise<void> {
-    const request = await this.createQueuedRequest({
-      candidateId: payload.candidateId,
-      requestedByUserId: payload.candidateUserId,
-      candidateCvId: payload.candidateCvId,
-      documentId: payload.documentId,
-      documentUrl: payload.documentUrl,
-      context: payload.context as CvParseContext,
-    });
+  async processUploadedCv(payload: CvUploadedEventPayload, eventId?: string): Promise<void> {
+    if (!eventId || !isUUID(eventId)) {
+      // Older producers did not include a stable identifier on every delivery.
+      await this.parseUploadedDocument(payload);
+      return;
+    }
+    const runner = this.dataSource.createQueryRunner();
+    try {
+      const [lock] = (await runner.query(
+        'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
+        [`cv-upload:${eventId}`],
+      )) as { acquired: boolean }[];
+      if (!lock.acquired) throw new Error('CV upload event is already being processed');
+      try {
+        await this.parseUploadedDocument(payload, eventId);
+      } finally {
+        await runner.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [
+          `cv-upload:${eventId}`,
+        ]);
+      }
+    } finally {
+      await runner.release();
+    }
+  }
 
+  private async parseUploadedDocument(
+    payload: CvUploadedEventPayload,
+    eventId?: string,
+  ): Promise<void> {
+    const existing = eventId ? await this.parseRequestRepo.findOneBy({ id: eventId }) : null;
+    if (existing?.status === CvParseRequestStatus.SUCCEEDED) return;
+    const request =
+      existing ??
+      (await this.createQueuedRequest(
+        {
+          candidateId: payload.candidateId,
+          requestedByUserId: payload.candidateUserId,
+          candidateCvId: payload.candidateCvId,
+          documentId: payload.documentId,
+          documentUrl: payload.documentUrl,
+          context: payload.context as CvParseContext,
+        },
+        eventId,
+      ));
     await this.processWithProvider(request.id, payload.documentUrl);
   }
 
@@ -110,13 +145,17 @@ export class CvParsingService {
     return this.mapParseResult(result, true);
   }
 
-  private async createQueuedRequest(dto: CreateCvParseRequestDto): Promise<CvParseRequest> {
+  private async createQueuedRequest(
+    dto: CreateCvParseRequestDto,
+    requestId?: string,
+  ): Promise<CvParseRequest> {
     const runtimeConfig = await this.aiManagementService.getRuntimeConfig();
     const provider = runtimeConfig.activeProvider;
     const providerVersion = this.resolveProviderVersion(provider, runtimeConfig);
 
     return this.parseRequestRepo.save(
       this.parseRequestRepo.create({
+        ...(requestId ? { id: requestId } : {}),
         candidateId: dto.candidateId,
         requestedByUserId: dto.requestedByUserId,
         candidateCvId: dto.candidateCvId ?? null,
@@ -140,6 +179,7 @@ export class CvParsingService {
     const result = await this.dataSource.transaction(async (manager) => {
       const request = await manager.findOneOrFail(CvParseRequest, {
         where: { id: parseRequestId },
+        lock: { mode: 'pessimistic_write' },
       });
 
       const existingResult = await manager.findOne(CvParseResult, {
@@ -164,21 +204,20 @@ export class CvParsingService {
           }),
         ));
 
+      if (request.status !== CvParseRequestStatus.SUCCEEDED) {
+        await manager.update(CvParseRequest, request.id, {
+          status: CvParseRequestStatus.SUCCEEDED,
+          errorCode: null,
+          errorMessage: null,
+        });
+        if (this.shouldPublishParsedResume(request)) {
+          await this.publishParsedResume(request, parseResult.normalizedPayload, manager);
+        }
+      }
       return { request, parseResult };
     });
 
-    const profileApplied = this.shouldApplyParsedResume(result.request);
-    if (this.shouldPublishParsedResume(result.request)) {
-      await this.publishParsedResume(result.request, dto.normalizedPayload);
-    }
-
-    await this.parseRequestRepo.update(result.request.id, {
-      status: CvParseRequestStatus.SUCCEEDED,
-      errorCode: null,
-      errorMessage: null,
-    });
-
-    return this.mapParseResult(result.parseResult, profileApplied);
+    return this.mapParseResult(result.parseResult, this.shouldApplyParsedResume(result.request));
   }
 
   private async processWithProvider(
@@ -215,9 +254,6 @@ export class CvParsingService {
         ERROR_CODES.AI.SERVICE_UNAVAILABLE,
         (error as Error).message,
       );
-      if (request.candidateCvId) {
-        await this.publishCvParseFailed(request, (error as Error).message);
-      }
       throw error;
     }
 
@@ -244,9 +280,6 @@ export class CvParsingService {
         ERROR_CODES.AI.SERVICE_UNAVAILABLE,
         (error as Error).message,
       );
-      if (request.candidateCvId) {
-        await this.publishCvParseFailed(request, (error as Error).message);
-      }
       throw error;
     }
   }
@@ -269,36 +302,47 @@ export class CvParsingService {
   private async publishParsedResume(
     request: CvParseRequest,
     normalizedPayload: CompleteCvParseRequestDto['normalizedPayload'],
+    manager: EntityManager,
   ): Promise<void> {
     if (!request.candidateCvId) {
       return;
     }
-    await this.cvParseEventPublisher.publishCvParsed({
-      parseRequestId: request.id,
-      candidateId: request.candidateId,
-      candidateUserId: request.requestedByUserId,
-      candidateCvId: request.candidateCvId,
-      documentId: request.documentId,
-      context: request.context,
-      normalizedPayload,
-      parsedAt: new Date().toISOString(),
-    });
+    await this.cvParseEventPublisher.publishCvParsed(
+      {
+        parseRequestId: request.id,
+        candidateId: request.candidateId,
+        candidateUserId: request.requestedByUserId,
+        candidateCvId: request.candidateCvId,
+        documentId: request.documentId,
+        context: request.context,
+        normalizedPayload,
+        parsedAt: new Date().toISOString(),
+      },
+      manager,
+    );
   }
 
-  private async publishCvParseFailed(request: CvParseRequest, errorMessage: string): Promise<void> {
+  private async publishCvParseFailed(
+    request: CvParseRequest,
+    errorMessage: string,
+    manager: EntityManager,
+  ): Promise<void> {
     if (!request.candidateCvId) {
       return;
     }
-    await this.cvParseEventPublisher.publishCvParseFailed({
-      parseRequestId: request.id,
-      candidateId: request.candidateId,
-      candidateUserId: request.requestedByUserId,
-      candidateCvId: request.candidateCvId,
-      documentId: request.documentId,
-      context: request.context,
-      errorMessage,
-      failedAt: new Date().toISOString(),
-    });
+    await this.cvParseEventPublisher.publishCvParseFailed(
+      {
+        parseRequestId: request.id,
+        candidateId: request.candidateId,
+        candidateUserId: request.requestedByUserId,
+        candidateCvId: request.candidateCvId,
+        documentId: request.documentId,
+        context: request.context,
+        errorMessage,
+        failedAt: new Date().toISOString(),
+      },
+      manager,
+    );
   }
 
   private shouldApplyParsedResume(request: CvParseRequest): boolean {
@@ -336,10 +380,23 @@ export class CvParsingService {
     errorCode: string,
     errorMessage: string,
   ): Promise<void> {
-    await this.parseRequestRepo.update(parseRequestId, {
-      status: CvParseRequestStatus.FAILED,
-      errorCode,
-      errorMessage,
+    await this.dataSource.transaction(async (manager) => {
+      const request = await manager.findOneOrFail(CvParseRequest, {
+        where: { id: parseRequestId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        request.status === CvParseRequestStatus.SUCCEEDED ||
+        request.status === CvParseRequestStatus.FAILED
+      ) {
+        return;
+      }
+      await manager.update(CvParseRequest, request.id, {
+        status: CvParseRequestStatus.FAILED,
+        errorCode,
+        errorMessage,
+      });
+      await this.publishCvParseFailed(request, errorMessage, manager);
     });
   }
 

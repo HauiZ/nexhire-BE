@@ -272,7 +272,8 @@ describe('AdminUserService', () => {
       }),
     );
     expect(tokenService.revokeAccountSessions).toHaveBeenCalledWith('user-1', {
-      status: UserStatus.BANNED, reason: 'Policy violation',
+      status: UserStatus.BANNED,
+      reason: 'Policy violation',
     });
     expect(adminUserEventPublisher.publishUserLifecycleChanged).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -284,20 +285,27 @@ describe('AdminUserService', () => {
         reason: 'Policy violation',
         changedByUserId: 'admin-1',
       }),
+      expect.any(Object),
     );
     expect(result.status).toBe(UserStatus.BANNED);
   });
 
   it('suspends a recruiter and preserves the reason for revoked sessions', async () => {
-    userRepo.findOne.mockResolvedValue(makeUser({
-      userRoles: [{ role: { name: UserRole.RECRUITER } } as UserRoleEntity],
-    }));
-    await service.suspend({ id: 'admin-1', role: UserRole.ADMIN }, 'user-1', { reason: 'Review pending' });
+    userRepo.findOne.mockResolvedValue(
+      makeUser({
+        userRoles: [{ role: { name: UserRole.RECRUITER } } as UserRoleEntity],
+      }),
+    );
+    await service.suspend({ id: 'admin-1', role: UserRole.ADMIN }, 'user-1', {
+      reason: 'Review pending',
+    });
     expect(tokenService.revokeAccountSessions).toHaveBeenCalledWith('user-1', {
-      status: UserStatus.SUSPENDED, reason: 'Review pending',
+      status: UserStatus.SUSPENDED,
+      reason: 'Review pending',
     });
     expect(adminUserEventPublisher.publishUserLifecycleChanged).toHaveBeenCalledWith(
       expect.objectContaining({ roles: [UserRole.RECRUITER], reason: 'Review pending' }),
+      expect.any(Object),
     );
   });
 

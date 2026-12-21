@@ -138,6 +138,12 @@ describe('AuthService', () => {
     passwordResetTokenRepo = createRepoMock();
     recruiterCompanyLinkRepo = createRepoMock();
     authIdentityRepo = createRepoMock();
+    dataSource.transaction.mockImplementation((run) =>
+      run({
+        update: (_entity: unknown, ...args: unknown[]) => emailVerificationRepo.update(...args),
+        save: (_entity: unknown, ...args: unknown[]) => passwordResetTokenRepo.save(...args),
+      }),
+    );
 
     service = new AuthService(
       dataSource as unknown as DataSource,
@@ -239,6 +245,7 @@ describe('AuthService', () => {
         fullName: 'Nguyen Van A',
         token: '123456',
       }),
+      expect.any(Object),
     );
     expect(result).toEqual(
       expect.objectContaining({
@@ -263,7 +270,7 @@ describe('AuthService', () => {
     );
   });
 
-  it('keeps registration successful when verification email event publish fails', async () => {
+  it('rejects registration when its verification event cannot be stored', async () => {
     (userRepo.findOne as jest.Mock).mockResolvedValue(null);
     (roleRepo.findOne as jest.Mock).mockResolvedValue({
       id: 'role-candidate',
@@ -271,7 +278,7 @@ describe('AuthService', () => {
     } as Role);
     (bcrypt.hash as jest.Mock).mockResolvedValue('hashed-password');
     authEventPublisher.publishVerificationEmailRequested.mockRejectedValue(
-      new Error('rabbit unavailable'),
+      new Error('outbox database write failed'),
     );
     jwtService.signAsync
       .mockResolvedValueOnce('access-token')
@@ -291,17 +298,16 @@ describe('AuthService', () => {
       async (callback: (entityManager: typeof manager) => Promise<unknown>) => callback(manager),
     );
 
-    const result = await service.register({
-      fullName: 'Nguyen Van A',
-      phone: '0987654321',
-      email: 'candidate@nexhire.vn',
-      password: 'StrongPassword123!',
-      role: UserRole.CANDIDATE,
-    });
-
-    expect(authEventPublisher.publishVerificationEmailRequested).toHaveBeenCalled();
-    expect(result.tokens.accessToken).toBe('access-token');
-    expect(result.user.email).toBe('candidate@nexhire.vn');
+    await expect(
+      service.register({
+        fullName: 'Nguyen Van A',
+        phone: '0987654321',
+        email: 'candidate@nexhire.vn',
+        password: 'StrongPassword123!',
+        role: UserRole.CANDIDATE,
+      }),
+    ).rejects.toThrow('outbox database write failed');
+    expect(jwtService.signAsync).not.toHaveBeenCalled();
   });
 
   it('registers a recruiter account when role is requested', async () => {
@@ -1033,6 +1039,7 @@ describe('AuthService', () => {
         token: '654321',
         expiresAt: expiresAt.toISOString(),
       }),
+      expect.any(Object),
     );
     expect(result).toEqual({
       message: 'Verification email queued successfully',
@@ -1082,6 +1089,7 @@ describe('AuthService', () => {
         token: '987654',
         expiresAt: expiresAt.toISOString(),
       }),
+      expect.any(Object),
     );
     expect(result.email).toBe('candidate@nexhire.vn');
     expect(result.resendCount).toBe(2);
@@ -1186,6 +1194,7 @@ describe('AuthService', () => {
         token: '112233',
         expiresAt: expiresAt.toISOString(),
       }),
+      expect.any(Object),
     );
     expect(result.message).toBe('Password reset code queued if the email exists');
   });
@@ -1408,22 +1417,39 @@ describe('AuthService', () => {
       }),
     );
     expect(result.user.role).toBe(UserRole.CANDIDATE);
-    expect(jwtService.signAsync).toHaveBeenNthCalledWith(1,
-      expect.objectContaining({ tokenVersion: 0 }), expect.anything());
+    expect(jwtService.signAsync).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ tokenVersion: 0 }),
+      expect.anything(),
+    );
   });
 
   it.each([
     [UserRole.RECRUITER, UserStatus.SUSPENDED, ERROR_CODES.AUTH.ACCOUNT_NOT_ACTIVE],
     [UserRole.CANDIDATE, UserStatus.BANNED, ERROR_CODES.AUTH.ACCOUNT_BANNED],
-  ])('rejects a signed refresh for %s after %s with the admin reason', async (role, status, code) => {
-    jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1', role, jti: 'old-jti', tokenVersion: 0 });
-    userRepo.findOne.mockResolvedValue({ id: 'user-1', status, statusReason: 'Manual review' } as User);
-    await expect(service.refreshToken({ refreshToken: 'old-refresh-token' })).rejects.toMatchObject({
-      response: { code, message: 'Manual review' },
-    });
-    expect(tokenService.consumeRefreshToken).not.toHaveBeenCalled();
-    expect(jwtService.signAsync).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects a signed refresh for %s after %s with the admin reason',
+    async (role, status, code) => {
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 'user-1',
+        role,
+        jti: 'old-jti',
+        tokenVersion: 0,
+      });
+      userRepo.findOne.mockResolvedValue({
+        id: 'user-1',
+        status,
+        statusReason: 'Manual review',
+      } as User);
+      await expect(
+        service.refreshToken({ refreshToken: 'old-refresh-token' }),
+      ).rejects.toMatchObject({
+        response: { code, message: 'Manual review' },
+      });
+      expect(tokenService.consumeRefreshToken).not.toHaveBeenCalled();
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects refresh when token is not found in Redis', async () => {
     jwtService.verifyAsync.mockResolvedValue({

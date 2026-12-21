@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventPublisher } from '@nexhire/infra';
+import { Injectable } from '@nestjs/common';
+import { enqueueDomainEvent } from '@nexhire/infra';
 import { EVENTS, JobExperienceLevel } from '@nexhire/shared';
+import { EntityManager } from 'typeorm';
 
 export interface FollowedCompanyJobPublishedPayload {
   jobId: string;
@@ -21,17 +22,12 @@ export interface FollowedCompanyJobPublishedPayload {
 
 @Injectable()
 export class FollowedCompanyEventPublisher {
-  private readonly logger = new Logger(FollowedCompanyEventPublisher.name);
-
-  constructor(private readonly eventPublisher: EventPublisher) {}
-
-  async publishJobPublished(payload: FollowedCompanyJobPublishedPayload): Promise<void> {
-    await this.eventPublisher
-      .publish(EVENTS.COMPANY_FOLLOWED_JOB_PUBLISHED, payload)
-      .catch((error: unknown) => {
-        this.logger.error(
-          `Failed to publish followed company job event jobId=${payload.jobId}: ${(error as Error).message}`,
-        );
-      });
+  async publishJobPublished(
+    payload: FollowedCompanyJobPublishedPayload,
+    manager: EntityManager,
+  ): Promise<void> {
+    await enqueueDomainEvent(manager, EVENTS.COMPANY_FOLLOWED_JOB_PUBLISHED, payload, {
+      dedupeKey: `followed-job:${payload.jobId}:${payload.publishedAt ?? 'unknown'}`,
+    });
   }
 }

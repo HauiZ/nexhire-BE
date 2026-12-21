@@ -6,11 +6,13 @@ import {
   buildTypeOrmOptions,
   databaseConfigFor,
   EventBusModule,
+  OUTBOX_OPTIONAL_SUBSCRIBER_KEYS,
+  OutboxRelay,
   rabbitmqConfig,
   redisConfig,
   RedisModule,
 } from '@nexhire/infra';
-import { InternalAuthGuard, RolesGuard } from '@nexhire/shared';
+import { EVENTS, InternalAuthGuard, RolesGuard } from '@nexhire/shared';
 import { CategoryModule } from './category/category.module';
 import { JobModule } from './job/job.module';
 import { jobServiceConfig } from './config/job-service.config';
@@ -32,6 +34,11 @@ import { HealthModule } from './health/health.module';
     CategoryModule,
   ],
   providers: [
+    OutboxRelay,
+    {
+      provide: OUTBOX_OPTIONAL_SUBSCRIBER_KEYS,
+      useValue: new Set([EVENTS.JOB_REVISION_APPROVED]),
+    },
     { provide: APP_GUARD, useClass: InternalAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

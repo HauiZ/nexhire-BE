@@ -22,10 +22,14 @@ interface ReliableMessageChannel {
   ): Promise<unknown> | boolean;
 }
 
-export const retryQueueName = (queueName: string): string => `${queueName}.retry`;
+export const retryQueueName = (queueName: string): string => `${queueName}.targeted.retry`;
 export const deadLetterQueueName = (queueName: string): string => `${queueName}.dlq`;
-export const retryExchangeName = (exchange: string): string => `${exchange}.retry`;
-export const deadLetterExchangeName = (exchange: string): string => `${exchange}.dlx`;
+export const retryExchangeName = (exchange: string, queueName: string): string =>
+  `${exchange}.${queueName}.retry`;
+export const deadLetterExchangeName = (exchange: string, queueName: string): string =>
+  `${exchange}.${queueName}.dlx`;
+const redeliveryExchangeName = (exchange: string, queueName: string): string =>
+  `${exchange}.${queueName}.redelivery`;
 
 export const setupReliableQueue = async (
   channel: ConfirmChannel,
@@ -36,13 +40,15 @@ export const setupReliableQueue = async (
     retryDelayMs = DEFAULT_RABBITMQ_RETRY_DELAY_MS,
   }: ReliableQueueOptions,
 ): Promise<void> => {
-  const retryExchange = retryExchangeName(exchange);
-  const deadLetterExchange = deadLetterExchangeName(exchange);
+  const retryExchange = retryExchangeName(exchange, queueName);
+  const deadLetterExchange = deadLetterExchangeName(exchange, queueName);
+  const redeliveryExchange = redeliveryExchangeName(exchange, queueName);
   const retryQueue = retryQueueName(queueName);
   const dlq = deadLetterQueueName(queueName);
 
   await channel.assertExchange(exchange, 'topic', { durable: true });
   await channel.assertExchange(retryExchange, 'topic', { durable: true });
+  await channel.assertExchange(redeliveryExchange, 'topic', { durable: true });
   await channel.assertExchange(deadLetterExchange, 'topic', { durable: true });
 
   await channel.assertQueue(queueName, {
@@ -53,7 +59,7 @@ export const setupReliableQueue = async (
     durable: true,
     arguments: {
       'x-message-ttl': retryDelayMs,
-      'x-dead-letter-exchange': exchange,
+      'x-dead-letter-exchange': redeliveryExchange,
     },
   });
 
@@ -61,6 +67,7 @@ export const setupReliableQueue = async (
 
   for (const bindingKey of bindingKeys) {
     await channel.bindQueue(queueName, exchange, bindingKey);
+    await channel.bindQueue(queueName, redeliveryExchange, bindingKey);
     await channel.bindQueue(retryQueue, retryExchange, bindingKey);
     await channel.bindQueue(dlq, deadLetterExchange, bindingKey);
   }
@@ -77,7 +84,7 @@ export const retryOrDeadLetter = async (
   const retryCount = getRetryCount(message);
   if (retryCount >= retryLimit) {
     await channel.publish(
-      deadLetterExchangeName(exchange),
+      deadLetterExchangeName(exchange, queueName),
       message.fields.routingKey,
       message.content,
       {
@@ -95,18 +102,37 @@ export const retryOrDeadLetter = async (
     return 'dead-letter';
   }
 
-  await channel.publish(retryExchangeName(exchange), message.fields.routingKey, message.content, {
-    ...message.properties,
-    persistent: true,
-    headers: {
-      ...(message.properties.headers ?? {}),
-      'x-retry-count': retryCount + 1,
-      'x-original-queue': queueName,
-    },
-  } as Options.Publish);
+  await channel.publish(
+    retryExchangeName(exchange, queueName),
+    message.fields.routingKey,
+    message.content,
+    {
+      ...message.properties,
+      persistent: true,
+      headers: {
+        ...(message.properties.headers ?? {}),
+        'x-retry-count': retryCount + 1,
+        'x-original-queue': queueName,
+      },
+    } as Options.Publish,
+  );
   channel.ack(message);
   return 'retry';
 };
+
+export async function retryOrRequeue(
+  channel: ReliableMessageChannel,
+  message: ConsumeMessage,
+  route: { exchange: string; queueName: string },
+  logger: { error(message: string): void },
+): Promise<void> {
+  try {
+    await retryOrDeadLetter(channel, message, route.exchange, route.queueName);
+  } catch (error) {
+    logger.error(`Failed to route retry for queue=${route.queueName}: ${(error as Error).message}`);
+    channel.nack(message, false, true);
+  }
+}
 
 export const getRetryCount = (message: ConsumeMessage): number => {
   const value = message.properties.headers?.['x-retry-count'];

@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventPublisher } from '@nexhire/infra';
+import { Injectable } from '@nestjs/common';
+import { enqueueDomainEvent } from '@nexhire/infra';
 import { createEventEnvelope, EVENTS, ParsedResume } from '@nexhire/shared';
+import { EntityManager } from 'typeorm';
 
 export interface CvParsedPayload {
   parseRequestId: string;
@@ -26,39 +27,23 @@ export interface CvParseFailedPayload {
 
 @Injectable()
 export class CvParseEventPublisher {
-  private readonly logger = new Logger(CvParseEventPublisher.name);
-
-  constructor(private readonly eventPublisher: EventPublisher) {}
-
-  async publishCvParsed(payload: CvParsedPayload): Promise<void> {
-    await this.publish(EVENTS.CV_PARSED, payload, payload.candidateCvId);
+  async publishCvParsed(payload: CvParsedPayload, manager: EntityManager): Promise<void> {
+    await this.enqueue(manager, EVENTS.CV_PARSED, payload);
   }
 
-  async publishCvParseFailed(payload: CvParseFailedPayload): Promise<void> {
-    await this.publish(EVENTS.CV_PARSE_FAILED, payload, payload.candidateCvId);
+  async publishCvParseFailed(payload: CvParseFailedPayload, manager: EntityManager): Promise<void> {
+    await this.enqueue(manager, EVENTS.CV_PARSE_FAILED, payload);
   }
 
-  private async publish(
+  private async enqueue(
+    manager: EntityManager,
     routingKey: string,
     payload: unknown,
-    candidateCvId: string,
   ): Promise<void> {
-    await this.eventPublisher
-      .publish(
-        routingKey,
-        createEventEnvelope({
-          eventType: routingKey,
-          producer: 'cv-parsing-service',
-          data: payload,
-        }),
-      )
-      .catch((error: unknown) => {
-        this.logger.error(
-          `Failed to publish CV parse event routingKey=${routingKey} candidateCvId=${candidateCvId}: ${
-            (error as Error).message
-          }`,
-        );
-        throw error;
-      });
+    await enqueueDomainEvent(
+      manager,
+      routingKey,
+      createEventEnvelope({ eventType: routingKey, producer: 'cv-parsing-service', data: payload }),
+    );
   }
 }

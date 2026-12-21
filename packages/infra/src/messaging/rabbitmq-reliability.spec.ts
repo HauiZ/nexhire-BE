@@ -26,7 +26,7 @@ describe('rabbitmq reliability helpers', () => {
 
     expect(result).toBe('retry');
     expect(channel.publish).toHaveBeenCalledWith(
-      'nexhire.events.retry',
+      'nexhire.events.cv-parsing.cv-uploaded.retry',
       'cv.uploaded',
       failedMessage.content,
       expect.objectContaining({
@@ -58,7 +58,7 @@ describe('rabbitmq reliability helpers', () => {
 
     expect(result).toBe('dead-letter');
     expect(channel.publish).toHaveBeenCalledWith(
-      'nexhire.events.dlx',
+      'nexhire.events.cv-parsing.cv-uploaded.dlx',
       'cv.uploaded',
       failedMessage.content,
       expect.objectContaining({

@@ -1,3 +1,4 @@
+import { createRabbitMqChannel, retryOrRequeue, setupReliableQueue } from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EVENTS, JobModerationRiskLevel, JobReviewDecision, QUEUES } from '@nexhire/shared';
@@ -10,6 +11,7 @@ export class JobReviewTrustSignalConsumer implements OnModuleInit, OnModuleDestr
   private readonly logger = new Logger(JobReviewTrustSignalConsumer.name);
   private connection?: AmqpConnectionManager;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -29,17 +31,20 @@ export class JobReviewTrustSignalConsumer implements OnModuleInit, OnModuleDestr
       return;
     }
 
+    this.retryRoute = { exchange, queueName: queueName };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.JOB_REVIEW_TRUST_SIGNAL);
+        await setupReliableQueue(channel, {
+          exchange,
+          queueName: queueName,
+          bindingKeys: [EVENTS.JOB_REVIEW_TRUST_SIGNAL],
+        });
         await channel.consume(queueName, (message) => this.consume(message), { noAck: false });
       },
     });
@@ -60,7 +65,11 @@ export class JobReviewTrustSignalConsumer implements OnModuleInit, OnModuleDestr
       this.channel.ack(message);
     } catch (error) {
       this.logger.error('Failed to process job review trust signal', error as Error);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 

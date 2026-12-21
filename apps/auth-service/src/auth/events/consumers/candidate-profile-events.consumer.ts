@@ -1,3 +1,9 @@
+import {
+  createRabbitMqChannel,
+  acceptSnapshot,
+  retryOrRequeue,
+  setupReliableQueue,
+} from '@nexhire/infra';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -20,6 +26,7 @@ export class CandidateProfileEventsConsumer implements OnModuleInit, OnModuleDes
   private readonly logger = new Logger(CandidateProfileEventsConsumer.name);
   private connection?: AmqpConnectionManager;
   private channel?: ChannelWrapper;
+  private retryRoute?: { exchange: string; queueName: string };
 
   constructor(
     private readonly configService: ConfigService,
@@ -40,17 +47,20 @@ export class CandidateProfileEventsConsumer implements OnModuleInit, OnModuleDes
       return;
     }
 
+    this.retryRoute = { exchange, queueName: queueName };
     this.connection = connect([url]);
     this.connection.on('connect', () => this.logger.log('RabbitMQ consumer connected'));
     this.connection.on('disconnect', (event) =>
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
-        await channel.assertExchange(exchange, 'topic', { durable: true });
-        await channel.assertQueue(queueName, { durable: true });
-        await channel.bindQueue(queueName, exchange, EVENTS.CANDIDATE_PROFILE_SNAPSHOT_CHANGED);
+        await setupReliableQueue(channel, {
+          exchange,
+          queueName: queueName,
+          bindingKeys: [EVENTS.CANDIDATE_PROFILE_SNAPSHOT_CHANGED],
+        });
         await channel.consume(queueName, (message) => this.consume(message), { noAck: false });
       },
     });
@@ -72,7 +82,11 @@ export class CandidateProfileEventsConsumer implements OnModuleInit, OnModuleDes
       this.channel.ack(message);
     } catch (error) {
       this.logger.error('Failed to process candidate profile event', error as Error);
-      this.channel.nack(message, false, false);
+      if (this.retryRoute) {
+        await retryOrRequeue(this.channel, message, this.retryRoute, this.logger);
+      } else {
+        this.channel.nack(message, false, true);
+      }
     }
   }
 
@@ -101,7 +115,22 @@ export class CandidateProfileEventsConsumer implements OnModuleInit, OnModuleDes
       return;
     }
 
-    await this.userRepo.update(payload.candidateUserId, patch);
+    if (payload.changedAt) {
+      await this.userRepo.manager.transaction(async (manager) => {
+        if (
+          await acceptSnapshot(
+            manager,
+            EVENTS.CANDIDATE_PROFILE_SNAPSHOT_CHANGED,
+            payload.candidateUserId,
+            payload.changedAt!,
+          )
+        ) {
+          await manager.update(User, payload.candidateUserId, patch);
+        }
+      });
+    } else {
+      await this.userRepo.update(payload.candidateUserId, patch);
+    }
     this.logger.log(`Synced candidate user snapshot userId=${payload.candidateUserId}`);
   }
 }

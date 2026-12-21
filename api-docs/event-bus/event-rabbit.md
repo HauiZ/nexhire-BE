@@ -28,7 +28,7 @@ RabbitMQ uses a durable topic exchange from `rabbitmq.exchange` with dotted rout
 | `job.published`                      | job-service         | candidate-service                               | Build followed-company notification fanout.                                      |
 | `job.unpublished`                    | job-service         | application-service                             | Cancel/handle applications for unavailable job.                                  |
 | `job.closed`                         | job-service         | application-service                             | Cancel/handle applications for closed job.                                       |
-| `job.revision-approved`              | job-service         | none currently                                  | Reserved for downstream revision reactions.                                      |
+| `job.revision-approved`              | job-service         | none currently                                  | Saved in the approval transaction. The relay accepts a broker confirm even when no queue is bound. |
 
 ## Queues
 
@@ -49,7 +49,7 @@ RabbitMQ uses a durable topic exchange from `rabbitmq.exchange` with dotted rout
 
 ## Delivery Notes
 
-Publishers use persistent messages on a confirm channel with a 5-second confirm timeout and 3 publish attempts. Consumers use durable queues and manual `ack`/`nack`. Event handlers must be idempotent where the side effect can be repeated.
+Auth, Candidate, Company, Job, Application and CV Parsing insert active domain events in the producer's PostgreSQL transaction. Matching retries completion notifications from its persisted results. The relay publishes with a stable AMQP message ID, publisher confirms and capped backoff. Routing is mandatory for events with subscribers. Consumers acknowledge after processing. Reconnect and uncertain confirmations can cause redelivery. See the [RabbitMQ recovery runbook](../../docs/RABBITMQ_RECOVERY.md).
 
 ## Event Envelope
 
@@ -88,30 +88,18 @@ Important queues should use the shared RabbitMQ reliability helper from `package
 
 For a queue named `<queue>`, the helper creates:
 
-| Queue/exchange              | Purpose                                           |
-| --------------------------- | ------------------------------------------------- |
-| `<queue>`                   | Main durable consumer queue.                      |
-| `<queue>.retry`             | Durable retry queue with TTL delay.               |
-| `<queue>.dlq`               | Dead letter queue for messages that exceed retry. |
-| `<rabbitmq.exchange>`       | Main topic exchange.                              |
-| `<rabbitmq.exchange>.retry` | Retry topic exchange.                             |
-| `<rabbitmq.exchange>.dlx`   | Dead letter topic exchange.                       |
+| Queue or exchange | Purpose |
+| --- | --- |
+| `<queue>` | Main durable consumer queue. |
+| `<queue>.targeted.retry` | Durable delay queue for one subscriber. |
+| `<queue>.dlq` | Dead letters for that subscriber. |
+| `<exchange>.<queue>.retry` | Sends the event to the subscriber's delay queue. |
+| `<exchange>.<queue>.redelivery` | Returns the delayed event to the original subscriber. |
+| `<exchange>.<queue>.dlx` | Sends the failure to the subscriber's DLQ. |
 
-Default behavior:
+Handler failures are retried up to three times with a ten-second delay by default. Publishers preserve the original routing key and message ID. A handler acknowledges the original after the destination publication is confirmed. A failed retry publication requeues the original. The local quorum cluster applies at-least-once dead-lettering to the targeted delay queues.
 
-- Retry delay: `10000ms`.
-- Max retries: `3`.
-- On handler failure below retry limit, message is acked from the main queue and republished to the retry exchange with `x-retry-count`.
-- The retry queue dead-letters the message back to the main exchange after TTL.
-- After max retries, the consumer publishes the message to the DLX with `x-dead-letter-reason=retry-limit-exceeded`, then acks the original message.
-
-The main queue is declared as durable without adding new queue arguments. This keeps the rollout compatible with queues that already exist in local/dev RabbitMQ.
-
-Currently upgraded queues:
-
-- `cv-parsing.cv-uploaded`
-- `candidate.cv-parsed`
-- `job.application-submitted`
+The main queue declaration remains durable. The new delay queue has a distinct name so that existing `<queue>.retry` bindings and message TTL arguments can be drained during migration. Keep the legacy queue and its exchanges while they contain pending deliveries.
 
 ## Telegram Queue Backlog Alerts
 

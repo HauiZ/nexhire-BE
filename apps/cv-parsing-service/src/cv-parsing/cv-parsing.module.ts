@@ -11,6 +11,7 @@ import { ManualCvParsingController } from './manual/manual-cv-parsing.controller
 import { ManualCvParsingService } from './manual/manual-cv-parsing.service';
 import { AiManagementModule } from '../ai-management/ai-management.module';
 import { GeminiModule } from '../gemini/gemini.module';
+import { TemplateDesignDocumentClient } from '../template-design/document-client/document-client.service';
 import { OpenAiModule } from '../openai/openai.module';
 
 @Module({
@@ -27,6 +28,7 @@ import { OpenAiModule } from '../openai/openai.module';
     ManualCvParsingService,
     CvParseEventPublisher,
     CvUploadedEventsConsumer,
+    TemplateDesignDocumentClient,
   ],
   exports: [CvParsingService],
 })

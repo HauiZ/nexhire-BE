@@ -1,10 +1,16 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { deadLetterExchangeName, retryOrDeadLetter, setupReliableQueue } from '@nexhire/infra';
-import { EVENTS, QUEUES, unwrapEventData } from '@nexhire/shared';
+import {
+  createRabbitMqChannel,
+  deadLetterExchangeName,
+  retryOrDeadLetter,
+  setupReliableQueue,
+} from '@nexhire/infra';
+import { EVENTS, isEventEnvelope, QUEUES, unwrapEventData, UserRole } from '@nexhire/shared';
 import { AmqpConnectionManager, ChannelWrapper, connect } from 'amqp-connection-manager';
 import { ConfirmChannel, ConsumeMessage } from 'amqplib';
 import { CvParsingService, CvUploadedEventPayload } from '../../cv-parsing.service';
+import { TemplateDesignDocumentClient } from '../../../template-design/document-client/document-client.service';
 import { ProviderConfigurationException } from '../../../openai/provider-configuration.exception';
 
 @Injectable()
@@ -18,6 +24,7 @@ export class CvUploadedEventsConsumer implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly configService: ConfigService,
     private readonly cvParsingService: CvParsingService,
+    private readonly documents: TemplateDesignDocumentClient,
   ) {}
 
   onModuleInit(): void {
@@ -41,13 +48,14 @@ export class CvUploadedEventsConsumer implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`RabbitMQ consumer disconnected: ${event.err?.message}`),
     );
 
-    this.channel = this.connection.createChannel({
+    this.channel = createRabbitMqChannel(this.connection, this.logger, {
       setup: async (channel: ConfirmChannel) => {
         await setupReliableQueue(channel, {
           exchange,
           queueName,
           bindingKeys: [EVENTS.CV_UPLOADED],
         });
+        await channel.prefetch(1);
         await channel.consume(queueName, (message) => this.consume(message), { noAck: false });
       },
     });
@@ -64,8 +72,15 @@ export class CvUploadedEventsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const payload = this.parsePayload(message);
-      await this.cvParsingService.processUploadedCv(payload);
+      const decoded: unknown = JSON.parse(message.content.toString());
+      const payload = this.parsePayload(decoded);
+      const eventId =
+        message.properties.messageId ?? (isEventEnvelope(decoded) ? decoded.eventId : undefined);
+      const documentUrl = await this.documents.createDownloadUrl(
+        { id: payload.candidateUserId, role: UserRole.CANDIDATE },
+        payload.documentId,
+      );
+      await this.cvParsingService.processUploadedCv({ ...payload, documentUrl }, eventId);
       this.channel.ack(message);
     } catch (error) {
       this.logger.error('Failed to process CV uploaded event', error as Error);
@@ -78,7 +93,7 @@ export class CvUploadedEventsConsumer implements OnModuleInit, OnModuleDestroy {
       if (failure instanceof ProviderConfigurationException) {
         // Confirm the durable copy before acknowledging; keep original payload and history.
         await this.channel!.publish(
-          deadLetterExchangeName(this.exchange!),
+          deadLetterExchangeName(this.exchange!, this.queueName!),
           message.fields.routingKey,
           message.content,
           {
@@ -102,10 +117,8 @@ export class CvUploadedEventsConsumer implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private parsePayload(message: ConsumeMessage): CvUploadedEventPayload {
-    const payload = unwrapEventData(
-      JSON.parse(message.content.toString()) as CvUploadedEventPayload,
-    );
+  private parsePayload(decoded: unknown): CvUploadedEventPayload {
+    const payload = unwrapEventData(decoded as CvUploadedEventPayload);
     if (
       !payload.candidateId ||
       !payload.candidateUserId ||

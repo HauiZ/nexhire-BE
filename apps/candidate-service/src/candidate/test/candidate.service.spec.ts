@@ -490,6 +490,13 @@ describe('CandidateService', () => {
     certificationRepo = createRepoMock();
     projectRepo = createRepoMock();
     cvRepo = createRepoMock();
+    dataSource.transaction.mockImplementation((callback: (manager: unknown) => unknown) =>
+      callback({
+        getRepository: () => profileRepo,
+        update: (_entity: unknown, ...args: unknown[]) => profileRepo.update(...args),
+        findOneOrFail: (_entity: unknown, ...args: unknown[]) => profileRepo.findOne(...args),
+      }),
+    );
     documentClientService = {
       createDownloadUrl: jest.fn(),
       uploadCandidateDocument: jest.fn(),
@@ -646,7 +653,10 @@ describe('CandidateService', () => {
 
   it('falls back to login email when profile contact email is empty', async () => {
     profileRepo.findOne.mockResolvedValue(createProfile({ contactEmail: null }));
-    authClientService.getUserContact.mockResolvedValue({ email: 'candidate@nexhire.vn', fullName: null });
+    authClientService.getUserContact.mockResolvedValue({
+      email: 'candidate@nexhire.vn',
+      fullName: null,
+    });
 
     const result = await service.getMe('user-1');
 
@@ -674,6 +684,7 @@ describe('CandidateService', () => {
     );
     expect(candidateEventPublisher.publishProfileSnapshotChanged).toHaveBeenCalledWith(
       expect.objectContaining({ candidateUserId: 'user-1', fullName: 'Google Candidate' }),
+      expect.any(Object),
     );
   });
 
@@ -909,6 +920,7 @@ describe('CandidateService', () => {
         phone: '0912345678',
         language: UserLanguage.JA,
       }),
+      expect.any(Object),
     );
     expect(result.completionPercent).toBe(100);
   });
@@ -1114,6 +1126,7 @@ describe('CandidateService', () => {
         email: 'ntrghau@gmail.com',
         phone: '0849710139',
       }),
+      expect.any(Object),
     );
   });
 

@@ -14,42 +14,45 @@ class MatchRequestWorker:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.service = MatchingService()
-        self._task: asyncio.Task | None = None
+        self._tasks: list[asyncio.Task] = []
 
     async def start(self) -> None:
-        self._task = asyncio.create_task(self._run())
+        self._tasks = [asyncio.create_task(self._run()), asyncio.create_task(self._deliver_completions())]
 
     async def stop(self) -> None:
-        if self._task:
-            self._task.cancel()
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def _run(self) -> None:
         while True:
             try:
                 async with session_scope() as session:
-                    unpublished_results = await self.service.find_unpublished_completed_results(
-                        session, self.settings.worker_batch_size
-                    )
-                    unpublished_result_ids = [result.id for result in unpublished_results]
-                for result_id in unpublished_result_ids:
-                    await self._publish_completed_result(result_id)
-
-                async with session_scope() as session:
                     requests = await self.service.claim_pending(session, self.settings.worker_batch_size)
                     request_ids = [request.id for request in requests]
                 for request_id in request_ids:
-                    result_id = None
                     async with session_scope() as session:
                         request = await session.get(MatchRequest, request_id)
                         if not request:
                             continue
                         result = await self.service.process(session, request)
-                        result_id = result.id
                         logger.info("processed match request id=%s status=%s", request.id, request.status.value)
-                    if result_id:
-                        await self._publish_completed_result(result_id)
             except Exception:
                 logger.exception("match request worker tick failed")
+            await asyncio.sleep(self.settings.worker_poll_seconds)
+
+    async def _deliver_completions(self) -> None:
+        while True:
+            try:
+                async with session_scope() as session:
+                    results = await self.service.find_unpublished_completed_results(
+                        session, self.settings.worker_batch_size
+                    )
+                    result_ids = [result.id for result in results]
+                for result_id in result_ids:
+                    await self._publish_completed_result(result_id)
+            except Exception:
+                logger.exception("matching completed event delivery failed, will retry from the database")
             await asyncio.sleep(self.settings.worker_poll_seconds)
 
     async def _publish_completed_result(self, result_id: uuid.UUID) -> None:

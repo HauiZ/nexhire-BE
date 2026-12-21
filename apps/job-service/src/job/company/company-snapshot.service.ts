@@ -7,8 +7,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
 import {
   AuthUser,
   CompanyStatus,
@@ -17,7 +15,6 @@ import {
   HEADERS,
   UserRole,
 } from '@nexhire/shared';
-import { CompanyPostingSnapshot } from '../entities/company-posting-snapshot.entity';
 import { CompanyStatusSnapshot, CompanyTrustLevel } from '../entities/job.enum';
 
 export interface CompanyPermissionSnapshot {
@@ -52,8 +49,6 @@ export class CompanySnapshotService {
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
-    @InjectRepository(CompanyPostingSnapshot)
-    private readonly snapshotRepo: Repository<CompanyPostingSnapshot>,
   ) {}
 
   async getPostingSnapshot(user: AuthUser): Promise<CompanyPermissionSnapshot> {
@@ -64,9 +59,8 @@ export class CompanySnapshotService {
       });
     }
 
-    const snapshot =
-      (await this.getLocalPostingSnapshot(user.companyId)) ??
-      (await this.fetchPostingSnapshot(user.companyId));
+    // Event projections may lag while the broker is unavailable.
+    const snapshot = await this.getCurrentPostingSnapshot(user.companyId);
 
     if (snapshot.companyStatus === CompanyStatusSnapshot.SUSPENDED) {
       throw new ForbiddenException({
@@ -85,7 +79,7 @@ export class CompanySnapshotService {
     return snapshot;
   }
 
-  private async fetchPostingSnapshot(companyId: string): Promise<CompanyPermissionSnapshot> {
+  async getCurrentPostingSnapshot(companyId: string): Promise<CompanyPermissionSnapshot> {
     const baseUrl = this.configService.get<string>('jobService.services.companyService');
     const timeout = this.configService.get<number>('jobService.http.timeoutMs', 5000);
     const internalServiceToken = this.configService.get<string>('jobService.internalServiceToken');
@@ -125,23 +119,5 @@ export class CompanySnapshotService {
         message: 'Company service is unavailable',
       });
     }
-  }
-
-  private async getLocalPostingSnapshot(
-    companyId: string,
-  ): Promise<CompanyPermissionSnapshot | null> {
-    const snapshot = await this.snapshotRepo.findOne({ where: { companyId } });
-    if (!snapshot) {
-      return null;
-    }
-    return {
-      companyId: snapshot.companyId,
-      companyName: snapshot.companyName,
-      companyLogoUrl: snapshot.companyLogoUrl,
-      companyLogoDocumentId: snapshot.companyLogoDocumentId,
-      companyStatus: snapshot.companyStatus,
-      companyTrustLevel: snapshot.companyTrustLevel,
-      snapshotAt: snapshot.snapshotAt,
-    };
   }
 }
