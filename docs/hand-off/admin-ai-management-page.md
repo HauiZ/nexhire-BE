@@ -38,7 +38,7 @@ Response:
     "currentConfig": {
       "activeProvider": "OPENAI",
       "geminiModel": "gemini-3.5-flash",
-      "openAiModel": "gpt-5.5",
+      "openAiModel": "gpt-6-luna",
       "updatedByUserId": "admin-user-id",
       "updatedAt": "2026-08-01T10:00:00.000Z"
     },
@@ -72,8 +72,8 @@ Response:
           "isDefault": false
         },
         {
-          "id": "gpt-5.5",
-          "name": "GPT-5.5 Compatible",
+          "id": "gpt-6-luna",
+          "name": "gpt-6-luna Compatible",
           "isDefault": true
         }
       ]
@@ -102,7 +102,7 @@ Body:
 {
   "activeProvider": "OPENAI",
   "geminiModel": "gemini-3.5-flash",
-  "openAiModel": "gpt-5.5"
+  "openAiModel": "gpt-6-luna"
 }
 ```
 
@@ -137,7 +137,7 @@ Response:
   "data": [
     {
       "provider": "OPENAI",
-      "model": "gpt-5.5",
+      "model": "gpt-6-luna",
       "totalRequests": 12,
       "succeededRequests": 10,
       "failedRequests": 2,
@@ -162,7 +162,7 @@ UI notes:
 - Endpoint hien tai mac dinh 30 ngay gan nhat, chua co query filter.
 - `estimatedCostUsd` co the null neu model chua co pricing config.
 - `pricing` co the null neu model chua co pricing config.
-- `gpt-5.5` dang tinh theo gia compatible provider:
+- `gpt-6-luna` dang tinh theo gia compatible provider:
   - input: `$5 / 1M tokens`
   - output: `$30 / 1M tokens`
   - multiplier: `0.9`
@@ -184,7 +184,7 @@ Query filters:
 | --------------- | ------------------------------ |
 | `page`, `limit` | Pagination, default `1/20`     |
 | `provider`      | `GEMINI` or `OPENAI`           |
-| `model`         | Exact model id, e.g. `gpt-5.5` |
+| `model`         | Exact model id, e.g. `gpt-6-luna` |
 | `status`        | `SUCCEEDED` or `FAILED`        |
 | `candidateCvId` | Filter by candidate CV id      |
 | `from`, `to`    | ISO date range on `createdAt`  |
@@ -202,7 +202,7 @@ Response:
       "candidateCvId": "candidate-cv-id",
       "context": "PROFILE_UPDATE",
       "provider": "OPENAI",
-      "model": "gpt-5.5",
+      "model": "gpt-6-luna",
       "operation": "CV_PARSE",
       "status": "FAILED",
       "latencyMs": 19123,
@@ -290,7 +290,7 @@ Use neutral admin wording:
 
 - Login as admin and open page.
 - `GET /admin/ai-configs` loads current config.
-- Switch provider to `OPENAI`, choose `gpt-5.5`, save.
+- Switch provider to `OPENAI`, choose `gpt-6-luna`, save.
 - Refresh page, selected provider/model still persist.
 - Upload a candidate CV with parse enabled.
 - `GET /admin/ai-configs/usage-summary` shows request count/token/cost increasing.

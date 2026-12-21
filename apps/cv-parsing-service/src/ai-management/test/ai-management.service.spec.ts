@@ -55,7 +55,7 @@ describe('AiManagementService', () => {
 
     expect(result.currentConfig.activeProvider).toBe(CvParseProvider.GEMINI);
     expect(result.currentConfig.geminiModel).toBe('gemini-3.5-flash');
-    expect(result.currentConfig.openAiModel).toBe('gpt-5.5');
+    expect(result.currentConfig.openAiModel).toBe('gpt-6-luna');
     expect(result.supportedModels.GEMINI.length).toBeGreaterThan(0);
   });
 
@@ -83,7 +83,7 @@ describe('AiManagementService', () => {
     await service.updateConfig(
       {
         activeProvider: CvParseProvider.OPENAI,
-        openAiModel: 'gpt-5.5',
+        openAiModel: 'gpt-6-luna',
       },
       'admin-1',
     );
@@ -91,7 +91,7 @@ describe('AiManagementService', () => {
     expect(configRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({
         configKey: 'OPENAI_ACTIVE_MODEL',
-        configValue: 'gpt-5.5',
+        configValue: 'gpt-6-luna',
       }),
     );
   });
@@ -103,7 +103,7 @@ describe('AiManagementService', () => {
       candidateCvId: 'cv-1',
       context: CvParseContext.PROFILE_UPDATE,
       provider: CvParseProvider.OPENAI,
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       status: 'FAILED',
       errorCode: 'AI.SERVICE_UNAVAILABLE',
       errorMessage: 'provider unavailable',
@@ -113,7 +113,7 @@ describe('AiManagementService', () => {
       expect.objectContaining({
         parseRequestId: 'parse-request-1',
         provider: CvParseProvider.OPENAI,
-        model: 'gpt-5.5',
+        model: 'gpt-6-luna',
         status: 'FAILED',
         inputTokens: null,
       }),
@@ -127,7 +127,7 @@ describe('AiManagementService', () => {
       candidateCvId: 'cv-1',
       context: CvParseContext.PROFILE_UPDATE,
       provider: CvParseProvider.OPENAI,
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       status: 'SUCCEEDED',
       tokens: {
         inputTokens: 6976,
@@ -177,7 +177,7 @@ describe('AiManagementService', () => {
       getRawMany: jest.fn().mockResolvedValue([
         {
           provider: CvParseProvider.OPENAI,
-          model: 'gpt-5.5',
+          model: 'gpt-6-luna',
           totalRequests: '1',
           succeededRequests: '1',
           failedRequests: '0',
@@ -213,7 +213,7 @@ describe('AiManagementService', () => {
       candidateCvId: 'cv-1',
       context: CvParseContext.PROFILE_UPDATE,
       provider: CvParseProvider.OPENAI,
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       operation: 'CV_PARSE',
       status: 'FAILED',
       latencyMs: 1200,
@@ -239,7 +239,7 @@ describe('AiManagementService', () => {
       page: 2,
       limit: 10,
       provider: CvParseProvider.OPENAI,
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       status: 'FAILED',
       candidateCvId: 'cv-1',
       from: '2026-08-01T00:00:00.000Z',
@@ -272,9 +272,9 @@ describe('AiManagementService', () => {
       key === 'cvParsingService.openai.model' ? 'gpt-6-luna' : fallback,
     );
     configRepo.find.mockResolvedValue([
-      { configKey: 'OPENAI_ACTIVE_MODEL', configValue: 'gpt-5.5', updatedAt: new Date() },
+      { configKey: 'OPENAI_ACTIVE_MODEL', configValue: 'gpt-6-luna', updatedAt: new Date() },
     ]);
-    expect((await service.getRuntimeConfig()).openAiModel).toBe('gpt-5.5');
+    expect((await service.getRuntimeConfig()).openAiModel).toBe('gpt-6-luna');
     expect(configRepo.upsert).not.toHaveBeenCalled();
   });
 

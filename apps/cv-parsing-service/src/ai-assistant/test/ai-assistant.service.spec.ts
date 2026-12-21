@@ -71,7 +71,7 @@ describe('AiAssistantService', () => {
       getRuntimeConfig: jest.fn().mockResolvedValue({
         activeProvider: CvParseProvider.OPENAI,
         geminiModel: 'gemini-3.5-flash',
-        openAiModel: 'gpt-5.5',
+        openAiModel: 'gpt-6-luna',
       }),
       recordUsage: jest.fn().mockResolvedValue(undefined),
     };
@@ -108,7 +108,7 @@ describe('AiAssistantService', () => {
       getRuntimeConfig: jest.fn().mockResolvedValue({
         activeProvider: CvParseProvider.GEMINI,
         geminiModel: 'gemini-3.5-flash',
-        openAiModel: 'gpt-5.5',
+        openAiModel: 'gpt-6-luna',
       }),
       recordUsage: jest.fn().mockResolvedValue(undefined),
     };

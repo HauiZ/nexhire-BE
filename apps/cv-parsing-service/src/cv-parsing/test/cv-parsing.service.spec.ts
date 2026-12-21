@@ -69,7 +69,7 @@ describe('CvParsingService', () => {
       getRuntimeConfig: jest.fn().mockResolvedValue({
         activeProvider: CvParseProvider.GEMINI,
         geminiModel: 'gemini-test',
-        openAiModel: 'gpt-5.5',
+        openAiModel: 'gpt-6-luna',
       }),
     };
     publisher = { publishCvParseFailed: jest.fn().mockResolvedValue(undefined) };
@@ -146,13 +146,13 @@ describe('CvParsingService', () => {
     aiManagementService.getRuntimeConfig.mockResolvedValue({
       activeProvider: CvParseProvider.OPENAI,
       geminiModel: 'gemini-test',
-      openAiModel: 'gpt-5.5',
+      openAiModel: 'gpt-6-luna',
     });
     const request = await parseRequestRepo.findOneOrFail();
     parseRequestRepo.findOneOrFail.mockResolvedValue({
       ...request,
       provider: CvParseProvider.OPENAI,
-      providerVersion: 'gpt-5.5',
+      providerVersion: 'gpt-6-luna',
     });
     const failure = new ProviderConfigurationException('model_not_found');
     openAiClient.parseResumeFromUrl.mockRejectedValue(failure);
@@ -169,7 +169,7 @@ describe('CvParsingService', () => {
     expect(aiManagementService.recordUsage).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'FAILED',
-        model: 'gpt-5.5',
+        model: 'gpt-6-luna',
         errorMessage: failure.message,
       }),
     );

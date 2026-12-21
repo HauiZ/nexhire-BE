@@ -115,7 +115,7 @@ export class AiManagementService {
         this.configService.get<string>('cvParsingService.gemini.model', 'gemini-3.5-flash'),
       openAiModel:
         values.get(AI_CONFIG_KEYS.OPENAI_MODEL) ??
-        this.configService.get<string>('cvParsingService.openai.model', 'gpt-5.5'),
+        this.configService.get<string>('cvParsingService.openai.model', 'gpt-6-luna'),
     };
   }
 

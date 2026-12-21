@@ -19,11 +19,11 @@ export const cvParsingServiceConfig = registerAs('cvParsingService', () => ({
   openai: {
     apiKey: process.env.OPENAI_API_KEY,
     baseUrl: process.env.OPENAI_BASE_URL ?? 'https://modelapi.vn/v1',
-    model: process.env.OPENAI_MODEL ?? 'gpt-5.5',
+    model: process.env.OPENAI_MODEL ?? 'gpt-6-luna',
     maxOutputTokens: parseInt(process.env.OPENAI_MAX_OUTPUT_TOKENS ?? '8192', 10),
     timeoutMs: parseInt(process.env.OPENAI_TIMEOUT_MS ?? '60000', 10),
     logProviderErrorBody: process.env.OPENAI_LOG_PROVIDER_ERROR_BODY === 'true',
-    providerVersion: process.env.OPENAI_PROVIDER_VERSION ?? process.env.OPENAI_MODEL ?? 'gpt-5.5',
+    providerVersion: process.env.OPENAI_PROVIDER_VERSION ?? process.env.OPENAI_MODEL ?? 'gpt-6-luna',
   },
   templateDesign: {
     // Ngân sách riêng: 8192 của luồng parse CV không đủ cho một canvas 40+ element.

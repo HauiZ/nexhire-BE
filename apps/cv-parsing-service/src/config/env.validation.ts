@@ -33,7 +33,7 @@ export const validationSchema = Joi.object({
   CV_PARSE_PERSIST_RAW_PAYLOAD: Joi.boolean().default(false),
   OPENAI_API_KEY: Joi.string().allow('').optional(),
   OPENAI_BASE_URL: Joi.string().uri().default('https://modelapi.vn/v1'),
-  OPENAI_MODEL: Joi.string().default('gpt-5.5'),
+  OPENAI_MODEL: Joi.string().default('gpt-6-luna'),
   OPENAI_MAX_OUTPUT_TOKENS: Joi.number().default(8192),
   OPENAI_TIMEOUT_MS: Joi.number().default(60000),
   OPENAI_LOG_PROVIDER_ERROR_BODY: Joi.boolean().default(false),

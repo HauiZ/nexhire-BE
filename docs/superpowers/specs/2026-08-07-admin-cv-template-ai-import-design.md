@@ -337,7 +337,7 @@ CREATE INDEX "idx_cv_template_design_jobs_status_created"
 
 Không có `candidate_id` — đó chính là lý do tách bảng.
 
-`provider_version` ghi **model id thực tế** mà `getOpenAiModel()` trả về tại thời điểm chạy (ví dụ `gpt-5.5`), không phải tên provider. Cần thiết vì admin đổi model được trong UI, nên hai job cạnh nhau có thể dùng model khác nhau — không ghi lại thì không truy được vì sao chất lượng đầu ra đổi.
+`provider_version` ghi **model id thực tế** mà `getOpenAiModel()` trả về tại thời điểm chạy (ví dụ `gpt-6-luna`), không phải tên provider. Cần thiết vì admin đổi model được trong UI, nên hai job cạnh nhau có thể dùng model khác nhau — không ghi lại thì không truy được vì sao chất lượng đầu ra đổi.
 
 `raw_provider_payload` chỉ ghi khi `CV_PARSE_PERSIST_RAW_PAYLOAD=true`, theo lệ sẵn có.
 
@@ -533,7 +533,7 @@ TEMPLATE_DESIGN_JOB_TIMEOUT_MS=300000
 
 `OPENAI_MAX_OUTPUT_TOKENS=8192` không đủ cho lệnh gọi canvas, nên có biến riêng chỉ áp cho lệnh gọi #2 — không đụng luồng parse CV.
 
-Model lấy động qua `AiManagementService.getOpenAiModel()` (DB `OPENAI_ACTIVE_MODEL` → env `OPENAI_MODEL` → `gpt-5.5`), nên admin vẫn đổi model được trong UI `admin/ai-configs`.
+Model lấy động qua `AiManagementService.getOpenAiModel()` (DB `OPENAI_ACTIVE_MODEL` → env `OPENAI_MODEL` → `gpt-6-luna`), nên admin vẫn đổi model được trong UI `admin/ai-configs`.
 
 **Lưu ý trạng thái hiện tại:** `.env` đang có `GEMINI_API_KEY` **rỗng** và không có biến `OPENAI_*` nào. Chưa nạp key thì không nhánh nào chạy được.
 

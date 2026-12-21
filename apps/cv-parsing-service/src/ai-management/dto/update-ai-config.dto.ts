@@ -14,7 +14,7 @@ export class UpdateAiConfigDto {
   @IsString()
   geminiModel?: string;
 
-  @ApiPropertyOptional({ example: 'gpt-5.5' })
+  @ApiPropertyOptional({ example: 'gpt-6-luna' })
   @IsOptional()
   @IsString()
   openAiModel?: string;

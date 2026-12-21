@@ -268,7 +268,7 @@ Success response:
 | `GEMINI_PROVIDER_VERSION`        | same as `GEMINI_MODEL`   | Stored in `providerVersion` for audit                |
 | `OPENAI_API_KEY`                 | empty                    | Required only when provider is `OPENAI`              |
 | `OPENAI_BASE_URL`                | `https://modelapi.vn/v1` | OpenAI-compatible Responses API base URL             |
-| `OPENAI_MODEL`                   | `gpt-5.5`                | Legacy fallback; admin DB config has priority        |
+| `OPENAI_MODEL`                   | `gpt-6-luna`                | Legacy fallback; admin DB config has priority        |
 | `OPENAI_MAX_OUTPUT_TOKENS`       | `8192`                   | Max structured JSON output tokens                    |
 | `OPENAI_TIMEOUT_MS`              | `60000`                  | OpenAI HTTP timeout                                  |
 | `OPENAI_LOG_PROVIDER_ERROR_BODY` | `false`                  | Log raw provider error body for local debugging only |
@@ -296,7 +296,7 @@ Success response:
     "currentConfig": {
       "activeProvider": "GEMINI",
       "geminiModel": "gemini-3.5-flash",
-      "openAiModel": "gpt-5.5",
+      "openAiModel": "gpt-6-luna",
       "updatedByUserId": null,
       "updatedAt": null
     },
@@ -315,8 +315,8 @@ Success response:
           "isDefault": false
         },
         {
-          "id": "gpt-5.5",
-          "name": "GPT-5.5 Compatible",
+          "id": "gpt-6-luna",
+          "name": "gpt-6-luna Compatible",
           "isDefault": true
         }
       ]
@@ -343,7 +343,7 @@ Example:
 {
   "activeProvider": "OPENAI",
   "geminiModel": "gemini-3.5-flash",
-  "openAiModel": "gpt-5.5"
+  "openAiModel": "gpt-6-luna"
 }
 ```
 
@@ -366,7 +366,7 @@ Success response:
   "data": [
     {
       "provider": "OPENAI",
-      "model": "gpt-5.5",
+      "model": "gpt-6-luna",
       "totalRequests": 12,
       "succeededRequests": 10,
       "failedRequests": 2,
@@ -390,7 +390,7 @@ Notes:
 
 - Usage rows are stored in `cv-parsing-service.ai_usage_logs`.
 - Token fields are nullable at row level because provider-compatible endpoints may not return usage metadata.
-- `gpt-5.5` cost is estimated from the current compatible-provider rate: input `$5 / 1M tokens`, output `$30 / 1M tokens`, multiplier `0.9`.
+- `gpt-6-luna` cost is estimated from the current compatible-provider rate: input `$5 / 1M tokens`, output `$30 / 1M tokens`, multiplier `0.9`.
 - Other models keep `estimatedCostUsd = null` until pricing is configured.
 
 ### `GET /api/v1/admin/ai-configs/usage-logs`
@@ -407,7 +407,7 @@ Query:
 | `page`          | int  | No       | Default `1`                         |
 | `limit`         | int  | No       | Default `20`, max `100`             |
 | `provider`      | enum | No       | `GEMINI` or `OPENAI`                |
-| `model`         | text | No       | Exact model id, e.g. `gpt-5.5`      |
+| `model`         | text | No       | Exact model id, e.g. `gpt-6-luna`      |
 | `status`        | enum | No       | `SUCCEEDED` or `FAILED`             |
 | `candidateCvId` | uuid | No       | Filter by uploaded candidate CV row |
 | `from`          | ISO  | No       | Inclusive `createdAt` lower bound   |
@@ -426,7 +426,7 @@ Success response:
       "candidateCvId": "candidate-cv-id",
       "context": "PROFILE_UPDATE",
       "provider": "OPENAI",
-      "model": "gpt-5.5",
+      "model": "gpt-6-luna",
       "operation": "CV_PARSE",
       "status": "SUCCEEDED",
       "latencyMs": 19123,

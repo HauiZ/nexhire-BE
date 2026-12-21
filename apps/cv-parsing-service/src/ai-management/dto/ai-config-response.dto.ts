@@ -20,7 +20,7 @@ export class CurrentAiConfigDto {
   @ApiProperty({ example: 'gemini-3.5-flash' })
   geminiModel: string;
 
-  @ApiProperty({ example: 'gpt-5.5' })
+  @ApiProperty({ example: 'gpt-6-luna' })
   openAiModel: string;
 
   @ApiPropertyOptional({ nullable: true })

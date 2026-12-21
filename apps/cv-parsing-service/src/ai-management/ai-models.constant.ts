@@ -42,8 +42,8 @@ export const SUPPORTED_AI_MODELS = {
       isDefault: false,
     },
     {
-      id: 'gpt-5.5',
-      name: 'GPT-5.5 Compatible',
+      id: 'gpt-6-luna',
+      name: 'gpt-6-luna Compatible',
       isDefault: true,
     },
   ],
@@ -55,11 +55,6 @@ export const AI_MODEL_PRICING: Partial<Record<CvParseProvider, Record<string, Ai
     'gpt-6-luna': {
       inputUsdPerMillionTokens: 2,
       outputUsdPerMillionTokens: 12,
-      multiplier: 0.9,
-    },
-    'gpt-5.5': {
-      inputUsdPerMillionTokens: 5,
-      outputUsdPerMillionTokens: 30,
       multiplier: 0.9,
     },
   },

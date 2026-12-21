@@ -64,13 +64,13 @@ describe('OpenAiResumeParserClient', () => {
       }
     ).formatProviderError(error, {
       endpoint: 'https://modelapi.vn/v1/responses',
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       mimeType: 'application/pdf',
       fileBytes: 1024,
     });
 
     expect(result).toContain('status=503');
-    expect(result).toContain('model=gpt-5.5');
+    expect(result).toContain('model=gpt-6-luna');
     expect(result).toContain('providerErrorCode=model_not_found');
     expect(result).not.toContain('input_file is not supported');
     expect(result).not.toContain('responseBody=');
@@ -107,7 +107,7 @@ describe('OpenAiResumeParserClient', () => {
       }
     ).formatProviderError(error, {
       endpoint: 'https://modelapi.vn/v1/responses',
-      model: 'gpt-5.5',
+      model: 'gpt-6-luna',
       mimeType: 'application/pdf',
       fileBytes: 1024,
     });
@@ -148,7 +148,7 @@ describe('OpenAiResumeParserClient', () => {
       }),
     };
     const aiManagementService = {
-      getOpenAiModel: jest.fn().mockResolvedValue('gpt-5.5'),
+      getOpenAiModel: jest.fn().mockResolvedValue('gpt-6-luna'),
     };
     const client = new OpenAiResumeParserClient(
       httpService as unknown as HttpService,
@@ -161,7 +161,7 @@ describe('OpenAiResumeParserClient', () => {
     expect(httpService.post).toHaveBeenCalledWith(
       'https://modelapi.vn/v1/responses',
       expect.objectContaining({
-        model: 'gpt-5.5',
+        model: 'gpt-6-luna',
         input: [
           expect.objectContaining({
             content: expect.arrayContaining([

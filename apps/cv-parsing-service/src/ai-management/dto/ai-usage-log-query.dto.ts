@@ -17,7 +17,7 @@ export class AiUsageLogQueryDto extends PaginationQueryDto {
   @IsEnum(CvParseProvider)
   provider?: CvParseProvider;
 
-  @ApiPropertyOptional({ example: 'gpt-5.5' })
+  @ApiPropertyOptional({ example: 'gpt-6-luna' })
   @IsOptional()
   @IsString()
   model?: string;
